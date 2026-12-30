@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AuditorVerdict",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "verdict",
+    "progress_pct",
+    "progress_range",
+    "drift_detected",
+    "next_slice",
+    "correction_prompt",
+    "reason",
+    "blocking_reason",
+    "slice_difficulty",
+    "recommended_worker",
+    "findings",
+    "parked_followups"
+  ],
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "continue",
+        "correct",
+        "escalate_worker",
+        "done",
+        "human_blocked"
+      ]
+    },
+    "progress_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "progress_range": {
+      "type": "string"
+    },
+    "drift_detected": {
+      "type": "boolean"
+    },
+    "next_slice": {
+      "type": "string"
+    },
+    "correction_prompt": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "blocking_reason": {
+      "type": "string"
+    },
+    "slice_difficulty": {
+      "type": "string",
+      "enum": [
+        "routine",
+        "hard"
+      ]
+    },
+    "recommended_worker": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "dsh",
+        "zcode",
+        "codex",
+        "agy"
+      ]
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "level",
+          "title",
+          "detail"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "info",
+              "warn",
+              "error"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "parked_followups": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

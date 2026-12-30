@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mho": {
+      "command": "python",
+      "args": ["${PLUGIN_ROOT}/server/mcp_server.py"],
+      "env": {
+        "MHO_BASE_URL": "http://127.0.0.1:8787"
+      }
+    }
+  }
+}

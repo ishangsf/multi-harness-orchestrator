@@ -1,0 +1,19 @@
+{
+  "name": "multi-harness-orchestrator",
+  "displayName": "Multi-Harness Orchestrator",
+  "version": "1.8.0",
+  "description": "零硬编码自包含多 Harness 异构并发与双引擎赛马编排器（v1.8.0）：内置精选 pstack 6 大场景执行剧本（feature/bug-fix/refactoring/perf-issue/visual-parity/tdd）与精简 worker.md 铁律、异构裁判 No-Slop/Laziness 审查视角、主控跟踪会话 pstack 深度协同、开机前 Preflight 自检、原生事件流、可视化门禁试跑/DAG 表单编辑器、Worktree 共享夹具挂载及增量自适应轮询。",
+  "author": {
+    "name": "ishangsf",
+    "url": "https://github.com/ishangsf"
+  },
+  "homepage": "https://github.com/ishangsf/multi-harness-orchestrator",
+  "repository": "https://github.com/ishangsf/multi-harness-orchestrator",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Multi-Harness 编排台查看当前实时拓扑流转、pstack 剧本纪律与并发沙箱进度",
+    "为项目配置前后端/备用接管与异构裁判绑定、硬门禁命令及 pstack 默认执行剧本",
+    "对当前活跃项目执行 Preflight 自检，选定主控 Agent 并启用 pstack 协同开启跟踪会话"
+  ]
+}

@@ -1,0 +1,147 @@
+# Multi-Harness Orchestrator — Example Configuration
+# Copy this file to `config.yaml` (or pass `--config path/to/config.yaml`) and adjust paths & models.
+# Never commit real API keys into config files; use environment variables or local credential stores.
+
+server:
+  host: "127.0.0.1"
+  port: 8787
+
+guardrails:
+  min_free_disk_gb: 15
+  max_consecutive_no_progress: 2
+  worker_timeout_minutes: 30
+  auditor_timeout_minutes: 6
+  round_cooldown_seconds: 10
+  zcode_max_429_before_rotate: 3
+  # Set >0 to periodically run closed-book reasoning probe before Codex worker rounds (0 = disabled)
+  codex_iq_check_every_n_rounds: 0
+  # Run each Worker + post-round hard gate in an isolated git worktree (merge only on pass; auto-rollback on failure)
+  worktree_isolation: true
+  # Bounded semaphore for heavy G1/G2 script gates (decouples LLM worker concurrency from local CPU/IO bursts)
+  max_concurrent_gates: 2
+  # Skip redundant G1 full test runs when the clean base HEAD was already gate-verified
+  skip_g1_on_verified_head: true
+  # Abort hung Worker subprocesses after 480s (8m) of 0 output AND <1% process-tree CPU (0 = disabled)
+  worker_idle_timeout_seconds: 480
+  # Early-abort spinning Workers that produce 0 workspace edits after 25m so fallback worker can take over (0 = disabled)
+  zero_edit_stall_minutes: 25
+  # Use medium reasoning effort for clean routine diffs (<12KB) and high effort for hard/risky/done audits
+  adaptive_auditor_effort: true
+  # Run fast `vitest related <changed>` 15s pre-screen before full Vitest suite in G2 (100% full suite still runs on pass)
+  fast_related_test_pregate: true
+  # Global 3-tier reasoning budget knob (small | medium | large) shifting role efforts in unison (pstack setup-pstack)
+  reasoning_budget: large
+  # Automatically upgrade a batch to dual-engine Arena parallel horse-racing after N consecutive failures (0 = disabled)
+  arena_auto_after_failures: 2
+  # Per-harness concurrency caps to prevent hammering a single provider into 429 rate limits
+  per_harness_max_concurrency:
+    dsh: 3
+    codex: 2
+    agy: 3
+    zcode: 2
+
+harnesses:
+  # ---------------------------------------------------------------------------
+  # 1. DeepSeek Harness CLI (`dsh --profile headless`) — Recommended Primary Worker
+  #    Runs pure headless CLI without needing the Desktop GUI open at runtime.
+  # ---------------------------------------------------------------------------
+  dsh:
+    # Leave empty to auto-detect (registry / standard install path; safely ignores Python Scripts/dsh.exe)
+    dsh_exe: ""
+    profile: "headless"
+    # Permission preset for worker runs: "danger-full-access" (recommended with worktree_isolation=true to avoid
+    # Windows sandbox spawn EPERM on Vite/Vitest/junctions) or "workspace-write"
+    permission_mode: "danger-full-access"
+    # Must be "never" for unattended execution (default workspace-write otherwise asks interactively)
+    approval_policy: "never"
+    # Provider mode:
+    # - "deepseek-official": uses DeepSeek official API (`DEEPSEEK_API_KEY`)
+    # - Any custom OpenAI-compatible provider name (e.g. "custom-openai"): configured via `base_url` & `api_key_env`
+    provider: "deepseek-official"
+    model: "deepseek-chat"
+    # Optional reasoning effort ("off" | "low" | "high" | "max" | "")
+    reasoning_effort: "high"
+    # For OpenAI-compatible third-party providers (leave empty when using deepseek-official):
+    base_url: ""
+    api_key_env: "DEEPSEEK_API_KEY"
+    # Set true to enable `@deepseek-ai/dsh-credentials-local` in headless mode so keys stored
+    # via DeepSeek Harness Desktop (`~/.dsh/.credentials.yaml`) are reused automatically.
+    use_local_credentials: true
+    # Optional: disable slow global MCP servers during worker runs (e.g. ["rea-mcp"]) to keep startup ~4s
+    disable_mcp_ids: []
+    cooldown_seconds: 300
+
+  # ---------------------------------------------------------------------------
+  # 2. Antigravity CLI (`agy`) — Recommended Independent Read-Only Judge (Auditor)
+  # ---------------------------------------------------------------------------
+  agy:
+    # Leave empty to auto-detect from PATH or ~/.local / %LOCALAPPDATA%\agy\bin\agy.exe
+    agy_exe: ""
+    model: "gemini-4-neon-high"
+    effort: ""
+    cooldown_seconds: 1800
+
+  # ---------------------------------------------------------------------------
+  # 3. OpenAI Codex CLI (`codex exec`) — Optional Escalation / Burst Worker & Fallback Auditor
+  # ---------------------------------------------------------------------------
+  codex:
+    codex_exe: ""
+    model: "gpt-5.3-codex"
+    effort: "high"
+    cooldown_seconds: 1800
+
+  # ---------------------------------------------------------------------------
+  # 4. ZCode CLI (`zcode.cjs`) — Optional Multi-Key Pool Worker
+  # ---------------------------------------------------------------------------
+  zcode:
+    node_exe: ""
+    zcode_cjs: ""
+    chrome_exe: ""
+    cooldown_seconds: 300
+
+projects:
+  sample-app:
+    name: "Example App Refactoring"
+    # Path to the Git repository you want orchestrated
+    repo_path: "./examples/sample-repo"
+    gate_type: "command"
+    # Optional read-only reference directories/files passed via --add-dir
+    reference_paths: []
+    # Optional project guidelines and progress tracker markdown files
+    guide_file: ""
+    progress_file: "PROGRESS.md"
+    # Custom project rules injected into every stateless Worker & Auditor prompt
+    worker_rules:
+      - "Work on only 1 bounded, well-tested slice per round."
+      - "Run all unit tests and linters before creating a clean local git commit."
+      - "Never run git push, git reset --hard, or git commit --amend."
+    auditor_rules:
+      - "Verify real git diff and deterministic gate results; never trust verbal 'done' claims."
+      - "If any required hard gate fails or regressions appear, return verdict='correct'."
+    # Deterministic 0-token hard gates executed before & after every Worker round
+    gate_commands:
+      - name: "unit_tests"
+        command: ["python", "-m", "unittest", "discover", "-s", "tests"]
+        cwd: "."
+        timeout_seconds: 180
+        required: true
+    # Optional paths that must never be modified by Workers
+    protected_paths: []
+    # Optional static regex rules (e.g. forbid debug stubs or shortcut UI dumps)
+    forbidden_patterns:
+      - name: "no_placeholder_todo"
+        pattern: "TODO\\(BLOCKER\\)|NotImplementedError\\(\"stub\"\\)"
+        glob: "src/**/*"
+        max_allowed: 0
+    routing:
+      # Routine execution layer: DeepSeek Harness CLI (`dsh`)
+      primary_worker: "dsh"
+      # Escalation worker when stalled / regressed (can be "codex", "agy", or same as primary)
+      escalation_worker: "agy"
+      burst_mode: false
+      auto_escalate: true
+      # Independent read-only judge pool: Antigravity (`agy`) primary, with optional fallback
+      auditor_pool:
+        - "agy"
+        - "codex"
+        - "dsh"

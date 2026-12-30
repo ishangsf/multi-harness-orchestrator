@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime / Local User State & Secrets (NEVER commit)
+config.yaml
+runtime/config.yaml
+state/
+runtime/state/
+*.local.json
+.env
+.env.*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+dist/
