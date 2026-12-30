@@ -311,6 +311,9 @@ def load_config(config_path: str | Path | None = None) -> OrchestratorConfig:
             else "large"
         ),
         arena_auto_after_failures=max(0, int(gr_raw.get("arena_auto_after_failures", 2))),
+        review_convergence_mode=bool(gr_raw.get("review_convergence_mode", True)),
+        auto_arbitrate_on_review_deadlock=bool(gr_raw.get("auto_arbitrate_on_review_deadlock", True)),
+        resume_from_blocked_patch=bool(gr_raw.get("resume_from_blocked_patch", True)),
     )
 
     hr_raw = raw.get("harnesses") or {}
@@ -394,6 +397,7 @@ def load_config(config_path: str | Path | None = None) -> OrchestratorConfig:
                     timeout_seconds=int(gc.get("timeout_seconds", 180)),
                     required=bool(gc.get("required", True)),
                     env={str(k): str(v) for k, v in (gc.get("env") or {}).items()},
+                    zero_test_check=str(gc.get("zero_test_check", "auto") or "auto").strip().lower(),
                 )
             )
         static_rules: list[StaticRuleConfig] = []

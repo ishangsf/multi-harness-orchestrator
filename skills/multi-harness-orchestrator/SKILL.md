@@ -3,13 +3,17 @@ name: multi-harness-orchestrator
 description: 接入、配置与控制本地 Multi-Harness Orchestrator（五岗位灵活异构互审与备用接管 + 多 Worktree 并发沙箱与 patch-id 智能变基 + 连续2次失败自动双引擎并行赛马 + 0-Token 符号微地图与硬门禁 + 实跑对抗挑刺 + 三档推理预算 + 班次晨检交接报告）。当用户要配置项目目录、配置前后端/备用接管与异构裁判绑定、打开粒子拓扑编排台、管理并发子批队列、触发赛马或挑刺、切换推理预算或生成交接报告时使用。
 ---
 
-# Multi-Harness Orchestrator 编排技能（v1.9.0 · 软件工厂总览 · 5 列看板 · 并发微视窗 · pstack 剧本内核版）
+# Multi-Harness Orchestrator 编排技能（v1.10.0 · 零测试拦截 · P0/P1/P2 收敛与 R2 仲裁 · 补丁自动续修版）
 
 本插件内置自包含编排内核（默认工作区存储在 `~/.multi-harness-orchestrator/workspace/`），支持用户通过控制台 UI 或 `mho_configure` 手动指定任意外部编排器目录与本地端口（默认 `http://127.0.0.1:8787`），无任何硬编码本机路径。
 
-## 核心编排特性（v1.9.0）
+## 核心编排特性（v1.10.0）
 
-1. **软件工厂总览 + 5 列子批看板 + 并发微视窗 + 一句话建厂向导**：
+1. **三大实战稳健护栏（零测试拦截 + P0/P1/P2 收敛与 R2 异构仲裁 + 补丁自动续修）**：
+   - **零测试空跑阻断**：自动解析 Maven Surefire / Node (Vitest/Jest/Mocha/`node --test`) / `unittest` / `pytest` / `go test` / `cargo test` 真实非跳过通过数，严防 `exit_code == 0` 空跑假绿。
+   - **复核防发散与僵局仲裁**：裁判 `findings` 强制 P0/P1/P2 分级，仅含 P2 建议且硬门禁全绿时自动收敛放行并收入 `parked_followups`；检出移动球门震荡或连续绿门禁驳回时自动拉起第三异构模型担任 R2 独立仲裁官一锤定音。
+   - **阻塞补丁脱敏落盘与自动 `git apply --index` 续修**：回滚/阻塞补丁过滤敏感与缓存路径并脱敏凭据落盘，下轮新建 Worktree 后自动 `git apply --index` 恢复暂存进入定点修复（支持纠偏口令“从零重写/忽略旧补丁”跳过）。
+2. **软件工厂总览 + 5 列子批看板 + 并发微视窗 + 一句话建厂向导**：
    - 控制台支持 `🏭 总览 Factory Map ↔ 🎛 驾驶舱 Cockpit` 两级导航与全厂结果 KPI 栏（合入数/一次合入率/回滚率/活跃并发/需你介入）；子批队列支持 `📋 列表 ↔ 🗂 看板`（`Pending → Building → Proving → Needs you → Merged`），并发泳道提供微终端实时尾行流与一键放大日志；内置 0-Token 一句话建厂向导（`/api/factory/blueprint`）生成 4 格工厂蓝图后一键启动。
    - 全局「需你介入 (Needs you)」收件箱与 `orchestrator_action`（`retry-blocked` / `arena-blocked` / `retry-all-blocked`）支持一键对熔断子批触发双引擎赛马、解锁重试或人工放行。
 2. **内置精选 `pstack` 执行剧本内核（零顶层 Skill 冲突）与本机协同**：

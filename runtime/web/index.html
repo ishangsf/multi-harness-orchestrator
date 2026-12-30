@@ -1533,7 +1533,7 @@
       <div class="brand">
         <div class="brand-icon">M</div>
         <div>
-          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.9.0</span></h1>
+          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.10.0</span></h1>
           <div class="sub">软件工厂总览 · 5 列流水线看板 · 并发微视窗 · pstack 剧本内核 · 异构交叉审校编排台</div>
         </div>
       </div>
@@ -2386,7 +2386,7 @@
       } else if (list.length > 0 && list.every(p => (p.state || {}).status === 'done')) {
         document.title = `[✅ 已完成] Multi-Harness Orchestrator`;
       } else {
-        document.title = 'Multi-Harness Orchestrator v1.9.0';
+        document.title = 'Multi-Harness Orchestrator v1.10.0';
       }
     }
 
@@ -3183,9 +3183,16 @@
 
     function renderStructuredFindingsList(items) {
       if (!items || !items.length) return '';
+      const sevTagHtml = (sevRaw) => {
+        const s = String(sevRaw || '').toUpperCase();
+        if (s === 'P0') return '<span class="badge b-err mono" style="padding:0 5px;font-size:9.5px;margin-right:4px;">P0</span>';
+        if (s === 'P1') return '<span class="badge b-warn mono" style="padding:0 5px;font-size:9.5px;margin-right:4px;">P1</span>';
+        if (s === 'P2') return '<span class="badge b-chip mono" style="padding:0 5px;font-size:9.5px;margin-right:4px;">P2</span>';
+        return '';
+      };
       return `<ul class="verdict-bullets">${items.map(it => {
         const meta = _findingMeta(it.level, it.title);
-        return `<li class="${meta.liCls}">${meta.tagHtml}<span>${highlightTokens(it.detail)}</span></li>`;
+        return `<li class="${meta.liCls}">${meta.tagHtml}<span>${sevTagHtml(it.severity)}${highlightTokens(it.detail)}</span></li>`;
       }).join('')}</ul>`;
     }
 
@@ -3679,12 +3686,18 @@
         ? `已启用内置 pstack 纪律内核（默认剧本: ${cfg.default_playbook || 'auto'}）${pstackInfo.installed ? ` · 已联动本机 pstack ${pstackInfo.version || ''}` : ''} · 点击前往项目配置`
         : 'pstack 工程纪律内核已关闭 · 点击前往项目配置开启';
       const pstackPillHtml = `<span class="g-pill clickable ${pstackOn ? 'on-green' : ''}" onclick="openWorkspaceModal('projects','${esc(cfg.id || '')}')" title="${esc(pstackTip)}">🎭 pstack:${pstackOn ? esc(cfg.default_playbook || 'auto') : '关'}</span>`;
+      const v110Parts = ['零测试拦截'];
+      if (g.review_convergence_mode !== false) v110Parts.push('P0/P1/P2收敛');
+      if (g.auto_arbitrate_on_review_deadlock !== false) v110Parts.push('R2仲裁');
+      if (g.resume_from_blocked_patch !== false) v110Parts.push('补丁续修');
+      const v110PillHtml = `<span class="g-pill on-green" title="v1.10.0 实战护栏：零测试空跑阻断、P0/P1/P2 复核收敛与移动球门 R2 异构仲裁、阻塞补丁脱敏落盘与 git apply --index 自动续修">🛡 ${esc(v110Parts.join(' · '))}</span>`;
       el.innerHTML = `
         <span class="g-pill clickable ${wtOn ? 'on-green' : ''}" onclick="openGateModal('${esc(cfg.id || '')}')" title="${wtOn ? '点击查看硬门禁明细 · Worktree 事务隔离' : '点击查看硬门禁明细'}">
           ${wtOn ? '🛡️ WT 隔离' : '🛡️ 门禁'}${esc(wtStats)}
         </span>
         ${heteroHtml}
         ${pstackPillHtml}
+        ${v110PillHtml}
         ${!isRoleMode ? `<span class="g-pill on-blue" title="主裁判异常时自动轮内热切换">⚡ 备裁: ${esc(poolText)}</span>` : ''}
         ${batchHtml}
         ${cutoffHtml}
@@ -4264,17 +4277,25 @@
       const scopeViolations = details.scope_violations || [];
       const guardPorts = (details.guard_ports && details.guard_ports.length) ? details.guard_ports : ((proj.config && proj.config.guard_ports_live) || []);
       const cmdHtml = cmds.length
-        ? cmds.map(c => `
+        ? cmds.map(c => {
+            const ztBlocked = Boolean(c.zero_tests);
+            const okCmd = c.ran && c.exit_code === 0 && !ztBlocked;
+            const statusLbl = ztBlocked
+              ? '🚨 零测试拦截 (0 tests)'
+              : (okCmd ? 'PASS · exit 0' : `FAIL · exit ${c.exit_code}`);
+            return `
             <div class="gate-cmd-item">
               <div class="row-nowrap">
                 <div class="row" style="gap:6px;">
                   <strong class="mono" style="font-size:12px;">${esc(c.name)}</strong>
                   ${c.required ? '<span class="badge b-chip" style="font-size:10px;">必需</span>' : '<span class="badge b-muted" style="font-size:10px;">可选</span>'}
+                  ${c.test_evidence && !ztBlocked ? `<span class="badge b-wt mono" style="font-size:10px;">✓ ${esc(c.test_evidence)}</span>` : ''}
                 </div>
-                <span class="badge ${c.exit_code === 0 ? 'b-ok' : 'b-err'} mono">${c.exit_code === 0 ? 'PASS · exit 0' : 'FAIL · exit ' + c.exit_code}</span>
+                <span class="badge ${okCmd ? 'b-ok' : 'b-err'} mono">${statusLbl}</span>
               </div>
               ${c.summary ? `<div class="gate-cmd-summary">${esc(c.summary)}</div>` : ''}
-            </div>`).join('')
+            </div>`;
+          }).join('')
         : '<div class="sub">尚未采集命令门禁明细，可点击下方「立即只读核对」触发一次。</div>';
       const staticHtml = statics.length
         ? `<div class="row" style="gap:6px;flex-wrap:wrap;">${statics.map(([k, v]) => `<span class="badge ${v === 0 ? 'b-ok' : 'b-err'} mono">${esc(k)}: ${v}</span>`).join('')}</div>`
@@ -4383,6 +4404,13 @@
         : `<span class="badge b-ok">✓ Worker exit=0</span>`;
       const rSentences = v.reason ? splitTopLevel(String(v.reason), /[。；;]/).filter(Boolean) : [];
       const modalFindings = buildStructuredVerdictItems(r, v, rSentences, { includeTelemetry: true });
+      const arb = r.arbitration || {};
+      const arbBadge = arb.triggered
+        ? `<span class="badge ${arb.ruling === 'release' ? 'b-ok' : 'b-warn'}">⚖ R2 异构仲裁 (${esc(arb.arbitrator || '-')}) · ${arb.ruling === 'release' ? '放行合入' : '维持退回'}</span>`
+        : (arb.mode === 'p2_advisory_override' ? '<span class="badge b-wt">✓ P2 收敛门禁放行</span>' : '');
+      const patchModeBadge = r.salvage_patch_mode && String(r.salvage_patch_mode).startsWith('applied')
+        ? `<span class="badge b-cyan mono">🩹 git apply --index 自动续修 (${esc(r.salvage_patch_mode)})</span>`
+        : '';
       openDetailModal(`
         <div class="modal-head">
           <h3>第 #${r.round_id} 轮完整审计详情</h3>
@@ -4394,6 +4422,8 @@
           ${exitBadge}
           ${wtBadge}
           ${diffBadge}
+          ${arbBadge}
+          ${patchModeBadge}
           <span class="badge b-chip mono">耗时 ${fmtDuration(r.duration_seconds)}</span>
         </div>
         <div class="key-box mono" style="font-size:11.5px;">

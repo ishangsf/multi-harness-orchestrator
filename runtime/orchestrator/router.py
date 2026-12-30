@@ -532,3 +532,64 @@ def select_arena_arms(
         if len(arms) >= max(2, max_arms):
             break
     return arms
+
+
+def select_arbitrator_slot(
+    project: ProjectConfig,
+    harness_states: dict[str, HarnessCooldownState],
+    installed_map: dict[str, bool],
+    *,
+    worker_harness: str = "",
+    auditor_harness: str = "",
+    now_ts: float | None = None,
+    zcode_pool_has_ready: bool | None = None,
+) -> dict[str, str] | None:
+    """Select an independent heterogeneous R2 Arbitrator (tie-breaker) for review deadlock / moving-goalpost oscillation.
+
+    - Strictly excludes `auditor_harness` (the rejecting judge cannot arbitrate its own deadlock).
+    - Strongly prefers a 3rd model family distinct from BOTH `auditor_harness` and `worker_harness`.
+    - Falls back to another installed ready harness distinct from `auditor_harness` if only 2 harnesses exist.
+    """
+    ts = now_ts if now_ts is not None else time.time()
+    rpol = project.routing
+    w_h = (worker_harness or "").strip().lower()
+    a_h = (auditor_harness or "").strip().lower()
+
+    pool_order: list[RoleSlotConfig] = []
+    for sl in (
+        rpol.backend_auditor,
+        rpol.frontend_auditor,
+        rpol.fallback_worker,
+        *(RoleSlotConfig(harness=h) for h in (rpol.auditor_pool or [])),
+        RoleSlotConfig(harness="codex"),
+        RoleSlotConfig(harness="agy"),
+        RoleSlotConfig(harness="dsh"),
+        RoleSlotConfig(harness="zcode"),
+    ):
+        if sl and sl.harness:
+            pool_order.append(sl)
+
+    # Pass 1: strict 3rd party (distinct from BOTH auditor and worker)
+    seen: set[str] = set()
+    for sl in pool_order:
+        h = (sl.harness or "").strip().lower()
+        if not h or h in seen or h not in ALL_HARNESSES:
+            continue
+        seen.add(h)
+        if h == a_h or (w_h and h == w_h):
+            continue
+        if _is_ready(h, harness_states, installed_map, ts, zcode_pool_has_ready=zcode_pool_has_ready):
+            return {"harness": h, "model_override": sl.model, "effort_override": sl.effort}
+
+    # Pass 2: if strict_heterogeneous is off (or only 2 harnesses installed and caller accepts distinct-from-auditor),
+    # allow distinct-from-auditor fallback ONLY when strict_heterogeneous is False
+    if not rpol.strict_heterogeneous:
+        seen2: set[str] = set()
+        for sl in pool_order:
+            h = (sl.harness or "").strip().lower()
+            if not h or h in seen2 or h not in ALL_HARNESSES or h == a_h:
+                continue
+            seen2.add(h)
+            if _is_ready(h, harness_states, installed_map, ts, zcode_pool_has_ready=zcode_pool_has_ready):
+                return {"harness": h, "model_override": sl.model, "effort_override": sl.effort}
+    return None

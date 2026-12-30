@@ -18,18 +18,184 @@ from .common import _run_git, check_disk_free_gb, collect_git_snapshot
 IGNORE_DIR_PARTS = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build", "target"}
 _NO_WINDOW_FLAGS = 0x08000000 if os.name == "nt" else 0
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_MAVEN_SUREFIRE_RE = re.compile(
+    r"Tests run:\s*(\d+),\s*Failures:\s*(\d+),\s*Errors:\s*(\d+),\s*Skipped:\s*(\d+)",
+    re.IGNORECASE,
+)
+_NODE_TESTS_RE = re.compile(r"^\s*(?:[#ℹ]\s*)?tests\s+(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+_NODE_PASS_RE = re.compile(r"^\s*(?:[#ℹ]\s*)?pass\s+(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
+_VITEST_PASS_RE = re.compile(r"Tests\s+(?:.*?\b)?(\d+)\s+passed\b", re.IGNORECASE)
+_JEST_PASS_RE = re.compile(r"Tests:\s*(?:.*?\b)?(\d+)\s+passed\b", re.IGNORECASE)
+_MOCHA_PASS_RE = re.compile(r"\b(\d+)\s+passing\b", re.IGNORECASE)
+_TAP_OK_RE = re.compile(r"^\s*ok\s+\d+\b", re.MULTILINE)
+_UNITTEST_RAN_RE = re.compile(r"Ran\s+(\d+)\s+test", re.IGNORECASE)
+_UNITTEST_SKIP_RE = re.compile(r"skipped=(\d+)", re.IGNORECASE)
+_UNITTEST_XFAIL_RE = re.compile(r"expected failures=(\d+)", re.IGNORECASE)
+_PYTEST_PASS_RE = re.compile(r"\b(\d+)\s+passed\b", re.IGNORECASE)
+_PYTEST_ZERO_RE = re.compile(r"no tests ran|collected\s+0\s+items", re.IGNORECASE)
+_GO_PASS_RE = re.compile(r"(?:^---\s+PASS:\s+|^ok\s+\S+)", re.MULTILINE)
+_GO_ZERO_RE = re.compile(r"\[no test files\]|testing:\s*warning:\s*no tests to run", re.IGNORECASE)
+_CARGO_PASS_RE = re.compile(r"test result:\s*ok\.\s*(\d+)\s+passed;", re.IGNORECASE)
+
+
+def infer_zero_test_check_kind(name: str, command: list[str], configured: str = "auto") -> str:
+    """Resolve zero-test guard parser kind (`maven` | `node` | `unittest` | `pytest` | `go` | `cargo` | ``)."""
+    cfg = str(configured or "auto").strip().lower()
+    if cfg in ("", "off", "false", "none", "0"):
+        return ""
+    if cfg in ("maven", "node", "unittest", "pytest", "go", "cargo"):
+        return cfg
+
+    cmd_toks = [str(x).strip() for x in (command or []) if str(x).strip()]
+    if not cmd_toks:
+        return ""
+    low_toks = [t.lower() for t in cmd_toks]
+    joined = " ".join(low_toks)
+    exe0 = os.path.basename(low_toks[0])
+
+    # Internal fast pre-gate with --passWithNoTests is explicitly allowed to match 0 related tests
+    if "--passwithnotests" in low_toks or name.endswith("__related_pregate"):
+        return ""
+
+    # Never misfire on pure build/lint/typecheck/git/one-liner checks
+    if exe0 in ("git", "git.exe", "tsc", "tsc.cmd", "eslint", "eslint.cmd", "ruff", "mypy", "flake8"):
+        return ""
+    if "compileall" in low_toks:
+        return ""
+
+    # Maven Surefire / Failsafe
+    if exe0 in ("mvn", "mvn.cmd", "mvnw", "mvnw.cmd") and any(t in ("test", "verify", "surefire:test", "failsafe:integration-test") for t in low_toks):
+        if any(t in ("-dskiptests", "-dmaven.test.skip=true") for t in low_toks):
+            return ""
+        return "maven"
+
+    # Python unittest / pytest
+    if "unittest" in low_toks:
+        return "unittest"
+    if exe0 in ("pytest", "pytest.exe") or "pytest" in low_toks:
+        return "pytest"
+
+    # Node / Vitest / Jest / Mocha
+    if any(os.path.basename(t) in ("vitest", "vitest.cmd", "vitest.mjs", "jest", "jest.cmd", "mocha", "mocha.cmd") for t in low_toks):
+        return "node"
+    if exe0 in ("node", "node.exe") and "--test" in low_toks:
+        return "node"
+    if exe0 in ("npm", "npm.cmd", "pnpm", "pnpm.cmd", "yarn", "yarn.cmd") and (
+        "test" in low_toks or any(t.startswith("test:") for t in low_toks)
+    ):
+        # Avoid false positives on `npm run build` / `npm run lint`
+        if not any(t in ("build", "typecheck", "lint", "format") for t in low_toks):
+            return "node"
+
+    # Go / Rust
+    if exe0 in ("go", "go.exe") and len(low_toks) >= 2 and low_toks[1] == "test":
+        return "go"
+    if exe0 in ("cargo", "cargo.exe") and len(low_toks) >= 2 and low_toks[1] == "test":
+        return "cargo"
+
+    return ""
+
+
+def verify_nonzero_tests_output(kind: str, output: str) -> tuple[bool, str]:
+    """Detect silent zero-test or all-skipped test runs even when exit code is 0 (v1.10.0)."""
+    if not kind:
+        return True, ""
+    text = _ANSI_ESCAPE_RE.sub("", output or "")
+
+    if kind == "maven":
+        matches = list(_MAVEN_SUREFIRE_RE.finditer(text))
+        if not matches:
+            return False, "Maven 输出中未发现 Surefire 测试汇总（零测试阻断）"
+        max_executed = 0
+        for m in matches:
+            run_n = int(m.group(1))
+            skipped_n = int(m.group(4))
+            executed = max(0, run_n - skipped_n)
+            if executed > max_executed:
+                max_executed = executed
+        if max_executed <= 0:
+            return False, "Maven Surefire 实际执行非跳过测试数为 0（零测试阻断）"
+        return True, f"maven executed>={max_executed}"
+
+    if kind == "node":
+        pass_matches = [int(m.group(1)) for m in _NODE_PASS_RE.finditer(text)]
+        test_matches = [int(m.group(1)) for m in _NODE_TESTS_RE.finditer(text)]
+        if pass_matches or test_matches:
+            passed = sum(pass_matches)
+            total = sum(test_matches)
+            if total <= 0 or passed <= 0:
+                return False, f"Node 测试汇总通过数为 0 (tests={total}, pass={passed})"
+            return True, f"node pass={passed}"
+        vitest_pass = sum(int(m.group(1)) for m in _VITEST_PASS_RE.finditer(text))
+        if vitest_pass > 0:
+            return True, f"vitest pass={vitest_pass}"
+        jest_pass = sum(int(m.group(1)) for m in _JEST_PASS_RE.finditer(text))
+        if jest_pass > 0:
+            return True, f"jest pass={jest_pass}"
+        mocha_pass = sum(int(m.group(1)) for m in _MOCHA_PASS_RE.finditer(text))
+        if mocha_pass > 0:
+            return True, f"mocha pass={mocha_pass}"
+        tap_ok = len(_TAP_OK_RE.findall(text))
+        if tap_ok > 0:
+            return True, f"tap ok={tap_ok}"
+        return False, "Node/前端测试输出未检测到任何实际通过用例（零测试阻断）"
+
+    if kind == "unittest":
+        ran_matches = [int(m.group(1)) for m in _UNITTEST_RAN_RE.finditer(text)]
+        if not ran_matches:
+            return False, "Python unittest 输出中未检测到 Ran N tests（零测试阻断）"
+        ran = sum(ran_matches)
+        skipped = sum(int(m.group(1)) for m in _UNITTEST_SKIP_RE.finditer(text))
+        xfailed = sum(int(m.group(1)) for m in _UNITTEST_XFAIL_RE.finditer(text))
+        if ran <= 0 or ran <= skipped + xfailed:
+            return False, f"Python unittest 未实际通过任何测试 (ran={ran}, skipped={skipped})"
+        return True, f"unittest passed={ran - skipped - xfailed}"
+
+    if kind == "pytest":
+        passed = sum(int(m.group(1)) for m in _PYTEST_PASS_RE.finditer(text))
+        if passed > 0:
+            return True, f"pytest passed={passed}"
+        if _PYTEST_ZERO_RE.search(text):
+            return False, "pytest 未收集或未执行任何用例（零测试阻断）"
+        return False, "pytest 输出未检测到 passed 用例数（零测试阻断）"
+
+    if kind == "go":
+        pass_hits = len(_GO_PASS_RE.findall(text))
+        if pass_hits > 0:
+            return True, f"go test pass_hits={pass_hits}"
+        if _GO_ZERO_RE.search(text):
+            return False, "go test 未发现可执行测试文件（零测试阻断）"
+        return False, "go test 输出未检测到通过记录（零测试阻断）"
+
+    if kind == "cargo":
+        passed = sum(int(m.group(1)) for m in _CARGO_PASS_RE.finditer(text))
+        if passed > 0:
+            return True, f"cargo test passed={passed}"
+        return False, "cargo test 实际通过用例数为 0（零测试阻断）"
+
+    return True, ""
+
 
 def _run_gate_command(cmd_cfg: GateCommandConfig, repo: Path) -> dict[str, Any]:
     run_cwd = (repo / cmd_cfg.cwd).resolve() if cmd_cfg.cwd else repo
+    zt_kind = infer_zero_test_check_kind(cmd_cfg.name, cmd_cfg.command, getattr(cmd_cfg, "zero_test_check", "auto"))
     if not run_cwd.is_dir():
         return {
             "name": cmd_cfg.name,
             "required": cmd_cfg.required,
             "ran": False,
+            "status": "error_cwd_missing",
             "exit_code": -1,
+            "zero_tests": False,
+            "zero_test_check": zt_kind,
+            "test_evidence": "",
             "summary": f"cwd not found: {run_cwd}",
         }
     env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    env["NO_COLOR"] = "1"
     if os.name == "nt":
         cur_path = env.get("PATH") or env.get("Path") or ""
         extra_dirs = [
@@ -52,29 +218,65 @@ def _run_gate_command(cmd_cfg: GateCommandConfig, repo: Path) -> dict[str, Any]:
             env=env,
             creationflags=_NO_WINDOW_FLAGS,
         )
-        lines = [ln.strip() for ln in (res.stdout + "\n" + res.stderr).splitlines() if ln.strip()]
-        tail = " | ".join(lines[-8:]) if lines else "(no output)"
+        combined = (res.stdout or "") + "\n" + (res.stderr or "")
+        out_lines = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+        err_lines = [ln.strip() for ln in (res.stderr or "").splitlines() if ln.strip()]
+        all_lines = out_lines + err_lines
+        if res.returncode != 0:
+            focus_lines = [
+                ln
+                for ln in all_lines
+                if any(k in ln for k in ("[ERROR]", "FAILURE", "AssertionError", "Tests run:", "FAIL ", "Traceback", "error TS"))
+            ]
+            chosen = focus_lines[-10:] if focus_lines else (out_lines[-10:] or err_lines[-10:])
+            tail = " | ".join(chosen) if chosen else "(no output)"
+        else:
+            tail = " | ".join(all_lines[-8:]) if all_lines else "(no output)"
+
+        zero_tests = False
+        test_evidence = ""
+        status = "passed" if res.returncode == 0 else "failed"
+        if res.returncode == 0 and zt_kind:
+            nz_ok, nz_msg = verify_nonzero_tests_output(zt_kind, combined)
+            test_evidence = nz_msg
+            if not nz_ok:
+                zero_tests = True
+                status = "failed_zero_tests"
+                tail = f"{nz_msg} | {tail}"
+
         return {
             "name": cmd_cfg.name,
             "required": cmd_cfg.required,
             "ran": True,
+            "status": status,
             "exit_code": res.returncode,
-            "summary": tail[:500],
+            "zero_tests": zero_tests,
+            "zero_test_check": zt_kind,
+            "test_evidence": test_evidence,
+            "summary": tail[:600],
         }
     except subprocess.TimeoutExpired:
         return {
             "name": cmd_cfg.name,
             "required": cmd_cfg.required,
             "ran": True,
+            "status": "timeout",
             "exit_code": -2,
+            "zero_tests": False,
+            "zero_test_check": zt_kind,
+            "test_evidence": "",
             "summary": f"timeout after {cmd_cfg.timeout_seconds}s",
         }
     except Exception as exc:
         return {
             "name": cmd_cfg.name,
             "required": cmd_cfg.required,
-            "ran": True,
+            "ran": False,
+            "status": "error_spawn",
             "exit_code": -3,
+            "zero_tests": False,
+            "zero_test_check": zt_kind,
+            "test_evidence": "",
             "summary": str(exc)[:300],
         }
 
@@ -513,12 +715,12 @@ def run_command_gate(
                 res_rel["name"] = cmd_cfg.name
                 res_rel["targeted_post_rebase"] = True
                 command_results[cmd_cfg.name] = res_rel
-                if cmd_cfg.required and res_rel["exit_code"] != 0:
+                if cmd_cfg.required and (res_rel["exit_code"] != 0 or res_rel.get("zero_tests") or not res_rel.get("ran")):
                     prior_required_failed = cmd_cfg.name
             else:
                 res = _run_gate_command(cmd_cfg, repo)
                 command_results[cmd_cfg.name] = res
-                if cmd_cfg.required and res["exit_code"] != 0:
+                if cmd_cfg.required and (res["exit_code"] != 0 or res.get("zero_tests") or not res.get("ran")):
                     prior_required_failed = cmd_cfg.name
         else:
             # Tier-1 fast pre-screen (`vitest related <changed>`) before full 360-file Vitest suite
@@ -545,7 +747,7 @@ def run_command_gate(
             else:
                 res = _run_gate_command(cmd_cfg, repo)
             command_results[cmd_cfg.name] = res
-            if cmd_cfg.required and res["exit_code"] != 0:
+            if cmd_cfg.required and (res["exit_code"] != 0 or res.get("zero_tests") or not res.get("ran")):
                 prior_required_failed = cmd_cfg.name
 
     # Collect git snapshot, protected path checks, static rules, and scope guard AFTER gate commands
@@ -583,12 +785,28 @@ def run_command_gate(
 
     passed_cmds = 0
     failed_required_cmds = 0
+    zero_tests_failed_cmds = 0
     for cname, cinfo in command_results.items():
-        if cinfo["ran"] and cinfo["exit_code"] == 0:
+        zero_tests = bool(cinfo.get("zero_tests"))
+        if cinfo["ran"] and cinfo["exit_code"] == 0 and not zero_tests:
             passed_cmds += 1
-        elif cinfo["ran"] and cinfo["exit_code"] != 0 and cinfo["required"]:
+        elif cinfo["required"]:
+            if cinfo.get("short_circuited"):
+                continue
+            if not run_scripts and not cinfo["ran"]:
+                continue
             failed_required_cmds += 1
-            blockers.append(f"Command gate '{cname}' failed (exit={cinfo['exit_code']})")
+            if zero_tests:
+                zero_tests_failed_cmds += 1
+                blockers.append(
+                    f"Command gate '{cname}' exited 0 but ran 0 non-skipped tests (zero-test guard): {cinfo.get('test_evidence') or cinfo.get('summary', '')}"
+                )
+            elif not cinfo["ran"]:
+                blockers.append(
+                    f"Command gate '{cname}' did not run (status={cinfo.get('status', 'not_run')}): {cinfo.get('summary', '')}"
+                )
+            else:
+                blockers.append(f"Command gate '{cname}' failed (exit={cinfo['exit_code']})")
 
     metric_info: dict[str, Any] = {"enabled": False, "ran": False, "value": None}
     if project.metric_gate and project.metric_gate.enabled:
@@ -605,12 +823,14 @@ def run_command_gate(
         "commands_total": len(command_results),
         "commands_passed": passed_cmds,
         "commands_failed_required": failed_required_cmds,
+        "zero_tests_failed_count": zero_tests_failed_cmds,
         "protected_dirty_count": len(protected_hits),
         "scope_violations_count": len(scope_violations),
         "guard_ports_total": len(guard_port_results),
         "guard_ports_down": len(dead_guard_ports),
         "static_violations_total": static_violations_total,
-        "command_exits": {k: v["exit_code"] for k, v in command_results.items()},
+        "command_exits": {k: (-5 if v.get("zero_tests") else v["exit_code"]) for k, v in command_results.items()},
+        "command_test_evidence": {k: v.get("test_evidence", "") for k, v in command_results.items() if v.get("test_evidence")},
         "static_counts": {k: v["count"] for k, v in static_results.items()},
     }
     if metric_info.get("enabled"):

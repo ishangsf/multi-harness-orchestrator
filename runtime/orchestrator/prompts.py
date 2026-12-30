@@ -6,6 +6,7 @@ from typing import Any
 from .codemap import build_allowed_paths_codemap
 from .models import ProjectConfig, ProjectRuntimeState
 from .playbooks import render_auditor_pstack_section, render_worker_pstack_section
+from .review_convergence import build_review_convergence_section
 
 
 def build_worker_prompt(
@@ -18,6 +19,7 @@ def build_worker_prompt(
     allowed_paths: list[str] | None = None,
     arena_arm_label: str = "",
     playbook: str = "",
+    auto_resumed_patch_info: dict[str, Any] | None = None,
 ) -> str:
     git = metrics.get("git") or {}
     summary = metrics.get("summary") or {}
@@ -46,11 +48,26 @@ def build_worker_prompt(
         )
     if state.pending_correction.strip():
         correction_block += f"\n### Independent Auditor Correction (From Previous Round)\n{state.pending_correction.strip()}\n"
-    if state.last_patch_file.strip():
+    if auto_resumed_patch_info and auto_resumed_patch_info.get("applied"):
+        rp_files = list(auto_resumed_patch_info.get("files") or [])
+        rp_stat = str(auto_resumed_patch_info.get("shortstat") or "").strip()
+        rp_name = str(auto_resumed_patch_info.get("patch_name") or auto_resumed_patch_info.get("patch_path") or "").strip()
+        rp_mode = str(auto_resumed_patch_info.get("mode") or "applied_index")
+        correction_block += (
+            f"\n### ✅ Auto-Resumed Blocked Patch (`git apply --index` · {rp_mode})\n"
+            f"The sanitized changes from the previous blocked/rolled-back attempt (`{rp_name}`"
+            + (f", {rp_stat}" if rp_stat else "")
+            + f") have ALREADY been cleanly applied and staged into this worktree's git index!\n"
+            + (f"- Staged files ({len(rp_files)}): `{', '.join(rp_files[:15])}`\n" if rp_files else "")
+            + "**Surgical continuation rule**: Run `git diff --cached --stat` first, keep all sound edits already staged, "
+            "and surgically fix ONLY the remaining blocker / Auditor Correction items above — do NOT rewrite working code from scratch. "
+            "Stage your fixes and commit cleanly before exiting.\n"
+        )
+    elif state.last_patch_file.strip():
         correction_block += (
             f"\n### Warm Relay — Previous Rolled-Back Patch (Read-Only Reference)\n"
             f"The previous attempt ran in an isolated git worktree and was rolled back so main stayed clean. "
-            f"Its full diff is archived at: `{state.last_patch_file.strip()}`.\n"
+            f"Its sanitized diff is archived at: `{state.last_patch_file.strip()}`.\n"
             f"**Use it to save 8–12 minutes**: read that patch first to reuse any sound root-cause discoveries, "
             f"and strictly strip out every mistake or shortcut rejected in the Auditor Correction above — do NOT re-investigate from scratch.\n"
         )
@@ -136,6 +153,8 @@ def build_auditor_prompt(
     worker_harness: str,
     worker_outcome_summary: str,
     playbook: str = "",
+    reject_history: list[dict[str, Any]] | None = None,
+    convergence_mode: bool = True,
 ) -> str:
     before_sum = (metrics_before or {}).get("summary") or {}
     after_sum = metrics_after.get("summary") or {}
@@ -153,6 +172,10 @@ def build_auditor_prompt(
         playbook=playbook,
         project_default=str(getattr(project, "default_playbook", "auto") or "auto"),
         slice_hint=state.next_slice,
+    )
+    convergence_section = build_review_convergence_section(
+        reject_history if reject_history is not None else getattr(state, "review_reject_history", []),
+        convergence_mode=convergence_mode,
     )
 
     return f"""You are an Independent Read-Only Judge (Auditor). Your sole job is to inspect deterministic before/after hard-gate metrics and real git changes produced by Worker `{worker_harness}`, detect drift or regressions, and assign the next bounded slice.
@@ -201,7 +224,7 @@ def build_auditor_prompt(
 
 ## Project-Specific Audit Rules
 {custom_auditor_rules}
-{pstack_auditor_section}
+{pstack_auditor_section}{convergence_section}
 ## Verdict Field Contract
 - `verdict`:
   - `"continue"`: On track with verified progress; proceed to `next_slice`.
@@ -218,8 +241,77 @@ def build_auditor_prompt(
 - `blocking_reason`: Explanation when `verdict == "human_blocked"`, else `""` (write in clear Simplified Chinese).
 - `slice_difficulty`: `"routine"` for well-scoped incremental edits/tests/UI wiring, or `"hard"` when `next_slice` requires intricate mathematical/algorithmic parity, deep cross-stack contract refactoring, or resolving stubborn multi-file regressions.
 - `recommended_worker`: Optional pre-routing hint (`"auto"` to use default `{project.routing.primary_worker}`, or `"{project.routing.escalation_worker}"` when `slice_difficulty == "hard"` so the orchestrator routes directly to the high-reasoning worker without wasting trial rounds).
-- `findings`: Structured array of audit bullets `[{{"level": "pass"|"info"|"warn"|"error", "title": "<2-8 char label>", "detail": "<evidence in Simplified Chinese>"}}]`. Use `"pass"` for verified green gates/tests, `"info"` for neutral verification details or explicit out-of-scope boundaries, `"warn"` for non-fatal defects/rollbacks/drift, and `"error"` ONLY for real failures, timeouts, regressions, or blockers (NEVER mark zero-error passing evidence as `"error"`).
-- `parked_followups`: Array of concise Simplified Chinese strings noting pre-existing base-branch issues or out-of-scope follow-up suggestions that do NOT block merging this slice (`[]` if none).
+- `findings`: Structured array of audit bullets `[{{"level": "pass"|"info"|"warn"|"error", "severity": "P0"|"P1"|"P2"|"info", "title": "<2-8 char label>", "detail": "<evidence in Simplified Chinese>"}}]`. Use `"severity": "info"` with `"level": "pass"`/`"info"` for verified green gates/tests or neutral boundaries; use `"severity": "P0"` (security/secret/out-of-scope/empty-test/broken-core/regression) or `"P1"` (clear spec/acceptance defect) ONLY for true blockers; use `"severity": "P2"` for minor style/refactor/edge-case suggestions (P2-only findings MUST NOT block merge — set `verdict="continue"` and list them in `parked_followups`).
+- `parked_followups`: Array of concise Simplified Chinese strings noting pre-existing base-branch issues, P2 non-blocking polish ideas, or out-of-scope follow-up suggestions that do NOT block merging this slice (`[]` if none).
+"""
+
+
+def build_deadlock_arbitration_prompt(
+    project: ProjectConfig,
+    state: ProjectRuntimeState,
+    metrics_after: dict[str, Any],
+    git_diff_summary: str,
+    *,
+    worker_harness: str,
+    rejecting_auditor: str,
+    latest_rejection_verdict: dict[str, Any],
+    reject_history: list[dict[str, Any]],
+    trigger_reason: str,
+) -> str:
+    """R2 independent heterogeneous tie-breaker arbitration prompt for review deadlock / moving-goalpost oscillation."""
+    after_sum = metrics_after.get("summary") or {}
+    hist_json = json.dumps(reject_history[-4:], ensure_ascii=False, indent=2)
+    latest_json = json.dumps(
+        {
+            "verdict": latest_rejection_verdict.get("verdict"),
+            "reason": latest_rejection_verdict.get("reason"),
+            "correction_prompt": latest_rejection_verdict.get("correction_prompt"),
+            "findings": latest_rejection_verdict.get("findings"),
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    return f"""You are the **R2 Independent Heterogeneous Arbitrator (Final Tie-Breaker Judge)**.
+Do NOT modify any files or run mutating commands. Output ONLY a single valid JSON object matching the required AuditorVerdict schema.
+
+## Arbitration Trigger
+- Project: `{project.id}` ({project.name})
+- Slice / Goal: `{state.next_slice or '(see diff)'}`
+- Worker: `{worker_harness}` | Rejecting R1 Auditor: `{rejecting_auditor}`
+- Trigger Reason: **{trigger_reason}**
+
+## Deterministic 0-Token Hard-Gate Evidence (Already Verified On This Diff)
+- `hard_gates_passed`: `{metrics_after.get('hard_gates_passed')}`
+- `hard_gate_blockers`: `{json.dumps(metrics_after.get('hard_gate_blockers') or [], ensure_ascii=False)}`
+- Summary metrics (including verified non-zero test counts):
+```json
+{json.dumps(after_sum, ensure_ascii=False, indent=2)}
+```
+
+## R1 Auditor Rejection History (Across Rounds)
+```json
+{hist_json}
+```
+
+## Latest R1 Rejection Under Arbitration
+```json
+{latest_json}
+```
+
+## Actual Git Diff Under Arbitration
+```text
+{git_diff_summary[:22000]}
+```
+
+## R2 Arbitration Ruling Rules (Strict Anti-Oscillation Standard)
+1. **Release & Merge (`verdict="continue"`)** if:
+   - Deterministic 0-Token hard gates (including non-zero tests) passed cleanly, AND
+   - Prior genuine defects were closed without P0 regressions, AND
+   - The R1 auditor's latest objection is **moving the goalposts**, speculative out-of-spec red-teaming, or `P2` style/polish nitpicking.
+   - In this case, put any residual minor observations into `parked_followups` (and `findings` with `severity="P2"`), set `drift_detected=false`, and write a clear Simplified Chinese `reason` explaining why R2 overrides and releases the patch.
+2. **Uphold Rejection (`verdict="correct"`)** ONLY if:
+   - You independently confirm a real **`P0`** (security/data-loss/broken core/fake test/regression) or **`P1`** (explicit slice acceptance-criteria failure) defect visible in the actual diff above.
+   - In this case, put ONLY the frozen minimal P0/P1 checklist in `correction_prompt` and mark those exact findings as `severity="P0"` or `"P1"` so the next round converges in 1 step.
 """
 
 

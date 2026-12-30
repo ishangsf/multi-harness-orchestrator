@@ -2782,6 +2782,348 @@ class ProjectUpsertPersistenceAndHotUpgradeTests(unittest.TestCase):
             evts = client.get("/api/projects/fac1/events?after_seq=0").json()["events"]
             self.assertTrue(any(e["kind"] == "human_resolved" for e in evts))
 
+    def test_v110_zero_test_guard_p2_convergence_r2_arbitration_and_sanitized_patch_resume(self) -> None:
+        import subprocess
+        import sys
+        from orchestrator.adapters import RunOutcome
+        from orchestrator.batches import read_decisions_tsv
+        from orchestrator.gates.generic_gate import (
+            infer_zero_test_check_kind,
+            run_command_gate,
+            verify_nonzero_tests_output,
+        )
+        from orchestrator.models import AuditorVerdict, GateCommandConfig, RoleSlotConfig, RoutingPolicy
+        from orchestrator.review_convergence import (
+            apply_p2_convergence_gate,
+            detect_review_oscillation,
+            steering_requests_fresh_start,
+        )
+        from orchestrator.worktree import (
+            RoundWorktree,
+            contains_sensitive_text,
+            is_patch_safe_path,
+            sanitize_patch_text,
+        )
+
+        # ---- Pillar 1: Zero-Test Output Guard ----
+        self.assertEqual(infer_zero_test_check_kind("ut", ["python", "-m", "unittest", "discover"]), "unittest")
+        self.assertEqual(infer_zero_test_check_kind("fe", ["npx.cmd", "vitest", "run"]), "node")
+        self.assertEqual(infer_zero_test_check_kind("mvn", ["mvn", "test"]), "maven")
+        self.assertEqual(infer_zero_test_check_kind("build", ["npm.cmd", "run", "build"]), "")
+        self.assertEqual(infer_zero_test_check_kind("pre__related_pregate", ["npx", "vitest", "related", "--passWithNoTests"]), "")
+
+        self.assertFalse(verify_nonzero_tests_output("maven", "Tests run: 0, Failures: 0, Errors: 0, Skipped: 0")[0])
+        self.assertFalse(verify_nonzero_tests_output("maven", "Tests run: 4, Failures: 0, Errors: 0, Skipped: 4")[0])
+        self.assertTrue(verify_nonzero_tests_output("maven", "Tests run: 12, Failures: 0, Errors: 0, Skipped: 1")[0])
+        self.assertFalse(verify_nonzero_tests_output("node", "ℹ tests 0\nℹ pass 0")[0])
+        self.assertTrue(verify_nonzero_tests_output("node", "Test Files  2 passed\nTests  18 passed")[0])
+        self.assertFalse(verify_nonzero_tests_output("unittest", "Ran 0 tests in 0.000s\n\nOK")[0])
+        self.assertFalse(verify_nonzero_tests_output("unittest", "Ran 2 tests in 0.01s\n\nOK (skipped=2)")[0])
+        self.assertTrue(verify_nonzero_tests_output("unittest", "Ran 5 tests in 0.05s\n\nOK")[0])
+        self.assertFalse(verify_nonzero_tests_output("pytest", "collected 0 items\nno tests ran in 0.01s")[0])
+        self.assertTrue(verify_nonzero_tests_output("pytest", "9 passed in 0.21s")[0])
+        self.assertFalse(verify_nonzero_tests_output("go", "?   example.com/pkg [no test files]")[0])
+        self.assertTrue(verify_nonzero_tests_output("go", "--- PASS: TestFoo (0.00s)\nPASS\nok  example.com/pkg 0.01s")[0])
+        self.assertFalse(verify_nonzero_tests_output("cargo", "test result: ok. 0 passed; 0 failed")[0])
+        self.assertTrue(verify_nonzero_tests_output("cargo", "test result: ok. 7 passed; 0 failed")[0])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "v110-repo"
+            repo.mkdir()
+            self._init_git_repo(repo)
+            (repo / "tests").mkdir()
+            # All-skipped tests dir: `python -m unittest discover -s tests` exits 0 with `OK (skipped=1)` -> MUST be blocked!
+            (repo / "tests" / "test_skip_only.py").write_text(
+                "import unittest\nclass S(unittest.TestCase):\n    @unittest.skip('placeholder')\n    def test_skip(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            proj_zt = ProjectConfig(
+                id="zt",
+                name="ZeroTest",
+                repo_path=str(repo),
+                gate_commands=[
+                    GateCommandConfig(
+                        name="unit_tests",
+                        command=[sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                        cwd=".",
+                    )
+                ],
+            )
+            m_zero = run_command_gate(proj_zt, run_scripts=True)
+            self.assertEqual(m_zero["details"]["commands"]["unit_tests"]["exit_code"], 0)
+            self.assertFalse(m_zero["hard_gates_passed"])
+            self.assertTrue(m_zero["details"]["commands"]["unit_tests"]["zero_tests"])
+            self.assertEqual(m_zero["summary"]["zero_tests_failed_count"], 1)
+            self.assertTrue(any("zero-test guard" in b for b in m_zero["hard_gate_blockers"]))
+
+            # Replace with 1 real passing test -> passes with test_evidence!
+            (repo / "tests" / "test_skip_only.py").unlink()
+            (repo / "tests" / "test_real.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(2 + 2, 4)\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "."], cwd=str(repo), check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "add real test"], cwd=str(repo), check=True, capture_output=True)
+            m_ok = run_command_gate(proj_zt, run_scripts=True)
+            self.assertTrue(m_ok["hard_gates_passed"])
+            self.assertFalse(m_ok["details"]["commands"]["unit_tests"]["zero_tests"])
+            self.assertEqual(m_ok["details"]["commands"]["unit_tests"]["test_evidence"], "unittest passed=1")
+
+            # ---- Pillar 2a: P0/P1/P2 Severity Convergence & Oscillation Detection ----
+            v_p2 = AuditorVerdict.from_dict(
+                {
+                    "verdict": "correct",
+                    "progress_pct": 60,
+                    "progress_range": "55%-65%",
+                    "drift_detected": True,
+                    "next_slice": "next",
+                    "correction_prompt": "[P2] 变量名可更语义化",
+                    "reason": "仅剩命名微调建议",
+                    "blocking_reason": "",
+                    "findings": [{"level": "warn", "severity": "P2", "title": "命名建议", "detail": "可将 tmp 改为 cacheKey"}],
+                }
+            )
+            conv_p2 = apply_p2_convergence_gate(v_p2, hard_gates_passed=True, regressions=[], has_code_change=True, enabled=True)
+            self.assertTrue(conv_p2["overridden"])
+            self.assertEqual(v_p2.verdict, "continue")
+            self.assertEqual(v_p2.correction_prompt, "")
+            self.assertTrue(any("cacheKey" in x for x in v_p2.parked_followups))
+
+            v_p1 = AuditorVerdict.from_dict(
+                {
+                    "verdict": "correct",
+                    "progress_pct": 60,
+                    "progress_range": "55%-65%",
+                    "drift_detected": False,
+                    "next_slice": "next",
+                    "correction_prompt": "[P1] 缺少空数组边界处理",
+                    "reason": "存在 P1 规格缺陷",
+                    "blocking_reason": "",
+                    "findings": [{"level": "warn", "severity": "P1", "title": "边界缺失", "detail": "空输入抛异常"}],
+                }
+            )
+            conv_p1 = apply_p2_convergence_gate(v_p1, hard_gates_passed=True, regressions=[], has_code_change=True, enabled=True)
+            self.assertFalse(conv_p1["overridden"])
+            self.assertEqual(v_p1.verdict, "correct")
+
+            osc_hit, osc_msg = detect_review_oscillation(
+                [
+                    {"round": 1, "auditor": "agy", "summary": "缺少边界校验", "blocking_issues": ["[P1] 缺少分页游标校验"], "diff_insertions": 40, "hard_gates_passed": True},
+                    {"round": 2, "auditor": "agy", "summary": "上次退回已修复，但希望补文档注释", "blocking_issues": ["[P1] 缓存过期时间戳格式需扩展国际化"], "diff_insertions": 64, "hard_gates_passed": True},
+                ]
+            )
+            self.assertTrue(osc_hit, osc_msg)
+            self.assertTrue(steering_requests_fresh_start("请忽略旧补丁，从零重写"))
+            self.assertFalse(steering_requests_fresh_start("请修复边界用例"))
+
+            # ---- Pillar 3a: Sanitized Patch Persistence & Private-Key Fail-Closed ----
+            self.assertFalse(is_patch_safe_path(".env.local"))
+            self.assertFalse(is_patch_safe_path("certs/prod.pem"))
+            self.assertTrue(is_patch_safe_path("src/engine/calc.py"))
+            fake_sk = "sk-" + "a1b2c3d4e5f6g7h8i9j0"
+            san_txt, red_n, still_sens = sanitize_patch_text(f"+API_KEY = '{fake_sk}'\n")
+            self.assertFalse(still_sens)
+            self.assertEqual(red_n, 1)
+            self.assertNotIn(fake_sk, san_txt)
+            self.assertIn("<REDACTED_SK_KEY>", san_txt)
+            fake_pk_hdr = "-----BEGIN " + "RSA PRIVATE KEY-----"
+            _, _, pk_sens = sanitize_patch_text(f"+{fake_pk_hdr}\n+MIIE...\n")
+            self.assertTrue(pk_sens)
+            self.assertTrue(contains_sensitive_text(fake_sk))
+
+            # ---- Pillar 2b + 3b: End-to-End Auto `git apply --index` Resume + R2 Heterogeneous Deadlock Arbitration ----
+            cfg = OrchestratorConfig(
+                base_dir=str(root),
+                schema_path=str(Path(__file__).resolve().parent.parent / "schemas" / "auditor_verdict.schema.json"),
+                server=ServerConfig(),
+                guardrails=GuardrailsConfig(
+                    worktree_isolation=True,
+                    round_cooldown_seconds=0,
+                    review_convergence_mode=True,
+                    auto_arbitrate_on_review_deadlock=True,
+                    resume_from_blocked_patch=True,
+                ),
+                harnesses=HarnessesConfig(),
+                projects={
+                    "arb": ProjectConfig(
+                        id="arb",
+                        name="Arbitration Demo",
+                        repo_path=str(repo),
+                        gate_commands=[
+                            GateCommandConfig(
+                                name="unit_tests",
+                                command=[sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                                cwd=".",
+                            )
+                        ],
+                        routing=RoutingPolicy(
+                            mode="role_heterogeneous",
+                            strict_heterogeneous=True,
+                            primary_worker="dsh",
+                            escalation_worker="codex",
+                            auditor_pool=["agy", "codex", "dsh"],
+                            backend_worker=RoleSlotConfig(harness="dsh"),
+                            frontend_worker=RoleSlotConfig(harness="agy"),
+                            fallback_worker=RoleSlotConfig(harness="codex"),
+                            backend_auditor=RoleSlotConfig(harness="agy"),
+                            frontend_auditor=RoleSlotConfig(harness="codex"),
+                        ),
+                    )
+                },
+            )
+            eng = OrchestratorEngine(cfg)
+            eng._installed_map = lambda: {"dsh": True, "agy": True, "codex": True, "zcode": False}  # type: ignore[method-assign]
+
+            worker_calls: list[dict[str, Any]] = []
+            auditor_calls: list[str] = []
+
+            def fake_run_worker(**kwargs: Any) -> RunOutcome:
+                wt_repo = Path(kwargs["repo_path"])
+                prompt_text = str(kwargs["prompt_text"])
+                call_idx = len(worker_calls) + 1
+                staged_before = subprocess.run(
+                    ["git", "-C", str(wt_repo), "diff", "--cached", "--name-only"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+                worker_calls.append({"call": call_idx, "staged_before": staged_before, "prompt": prompt_text})
+                if call_idx == 1:
+                    # Round 1 writes feature.py (including a fake secret that must be redacted on rollback!)
+                    (wt_repo / "feature.py").write_text(f"VALUE = 1\nTOKEN_HINT = '{fake_sk}'\n", encoding="utf-8")
+                else:
+                    # Round 2 sees auto-applied staged feature.py and surgically upgrades VALUE = 2!
+                    self.assertIn("feature.py", staged_before)
+                    self.assertIn("Auto-Resumed Blocked Patch", prompt_text)
+                    (wt_repo / "feature.py").write_text("VALUE = 2\nSAFE = True\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(wt_repo), "add", "feature.py"], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(wt_repo), "commit", "-m", f"feat: attempt {call_idx}"], check=True, capture_output=True)
+                return RunOutcome(
+                    harness=kwargs["harness"],
+                    exit_code=0,
+                    timed_out=False,
+                    cancelled=False,
+                    quota_hit=False,
+                    log_path=str(kwargs["log_path"]),
+                    output_text="done",
+                )
+
+            def fake_run_auditor(**kwargs: Any) -> RunOutcome:
+                h = str(kwargs["harness"])
+                auditor_calls.append(h)
+                if len(auditor_calls) == 1:
+                    # Round 1 R1 auditor (`agy`) rejects with P1 issue -> triggers rollback + sanitized patch export
+                    return RunOutcome(
+                        harness=h,
+                        exit_code=0,
+                        timed_out=False,
+                        cancelled=False,
+                        quota_hit=False,
+                        log_path=str(kwargs["log_path"]),
+                        output_text="{}",
+                        structured_json={
+                            "verdict": "correct",
+                            "progress_pct": 40,
+                            "progress_range": "35%-45%",
+                            "drift_detected": False,
+                            "next_slice": "Fix VALUE boundary",
+                            "correction_prompt": "[P1] 分页游标边界校验尚未补齐",
+                            "reason": "缺少游标边界校验",
+                            "blocking_reason": "",
+                            "slice_difficulty": "routine",
+                            "recommended_worker": "auto",
+                            "findings": [{"level": "warn", "severity": "P1", "title": "游标边界", "detail": "缺少分页游标校验"}],
+                            "parked_followups": [],
+                        },
+                    )
+                if len(auditor_calls) == 2:
+                    # Round 2 R1 auditor (`agy`) moves the goalposts -> triggers R2 heterogeneous arbitrator (`codex`)!
+                    return RunOutcome(
+                        harness=h,
+                        exit_code=0,
+                        timed_out=False,
+                        cancelled=False,
+                        quota_hit=False,
+                        log_path=str(kwargs["log_path"]),
+                        output_text="{}",
+                        structured_json={
+                            "verdict": "correct",
+                            "progress_pct": 65,
+                            "progress_range": "60%-70%",
+                            "drift_detected": False,
+                            "next_slice": "Extra red-team",
+                            "correction_prompt": "[P1] 需新增国际化多时区格式化方案",
+                            "reason": "上次退回已修复，但新增国际化格式化要求",
+                            "blocking_reason": "",
+                            "slice_difficulty": "routine",
+                            "recommended_worker": "auto",
+                            "findings": [{"level": "warn", "severity": "P1", "title": "移动球门", "detail": "缓存国际化时区格式未扩展"}],
+                            "parked_followups": [],
+                        },
+                    )
+                # Call 3: R2 Independent Heterogeneous Arbitrator MUST be 3rd party (`codex`, neither `dsh` nor `agy`)!
+                self.assertEqual(h, "codex")
+                self.assertIn("R2 Independent Heterogeneous Arbitrator", str(kwargs["prompt_text"]))
+                return RunOutcome(
+                    harness=h,
+                    exit_code=0,
+                    timed_out=False,
+                    cancelled=False,
+                    quota_hit=False,
+                    log_path=str(kwargs["log_path"]),
+                    output_text="{}",
+                    structured_json={
+                        "verdict": "continue",
+                        "progress_pct": 80,
+                        "progress_range": "75%-85%",
+                        "drift_detected": False,
+                        "next_slice": "Proceed to next slice",
+                        "correction_prompt": "",
+                        "reason": "L1 硬门禁与实测用例全绿，前序游标边界已闭环，一审最新要求属移动球门",
+                        "blocking_reason": "",
+                        "slice_difficulty": "routine",
+                        "recommended_worker": "auto",
+                        "findings": [{"level": "pass", "severity": "info", "title": "仲裁通过", "detail": "核心验收全部满足"}],
+                        "parked_followups": ["[P2] 国际化时区格式化可在后续专项处理"],
+                    },
+                )
+
+            eng.harnesses.run_worker = fake_run_worker  # type: ignore[method-assign]
+            eng.harnesses.run_auditor = fake_run_auditor  # type: ignore[method-assign]
+
+            # Round 1: rolls back, saves REDACTED salvage patch (zero raw secret on disk!)
+            r1 = eng.run_single_round("arb")
+            self.assertFalse(r1.worktree_merged)
+            self.assertEqual(r1.verdict["verdict"], "correct")
+            st1 = eng.store.load_project_state(cfg.projects["arb"])
+            self.assertTrue(st1.last_patch_file and Path(st1.last_patch_file).is_file())
+            patch_disk_txt = Path(st1.last_patch_file).read_text(encoding="utf-8")
+            self.assertNotIn(fake_sk, patch_disk_txt)
+            self.assertIn("<REDACTED_SK_KEY>", patch_disk_txt)
+            self.assertFalse((repo / "feature.py").exists())  # main stayed 100% clean!
+
+            # Round 2: auto-applies patch via `git apply --index`, R1 moves goalposts, R2 (`codex`) arbitrates & merges!
+            r2 = eng.run_single_round("arb")
+            self.assertEqual(r2.salvage_patch_mode, "applied_index")
+            self.assertTrue(r2.worktree_merged)
+            self.assertEqual(r2.verdict["verdict"], "continue")
+            self.assertEqual(r2.arbitration.get("arbitrator"), "codex")
+            self.assertEqual(r2.arbitration.get("ruling"), "release")
+            self.assertTrue(any("国际化时区" in p for p in r2.verdict.get("parked_followups", [])))
+            self.assertTrue((repo / "feature.py").is_file())
+            self.assertIn("VALUE = 2", (repo / "feature.py").read_text(encoding="utf-8"))
+            self.assertEqual(auditor_calls, ["agy", "agy", "codex"])
+
+            # Verify decisions.tsv & native events recorded both patch_resumed and deadlock_arbitrated
+            evts_arb = eng.get_project_events("arb", after_seq=0)["events"]
+            ev_kinds = {e["kind"] for e in evts_arb}
+            self.assertIn("patch_resumed", ev_kinds)
+            self.assertIn("deadlock_arbitrated", ev_kinds)
+            decs = read_decisions_tsv(eng.store.project_dir("arb"))
+            self.assertTrue(any(d["result"] == "patch_resumed" for d in decs))
+            self.assertTrue(any(d["result"] == "arbitrated_merge" for d in decs))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,7 +172,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     if not web_index.is_file():
         web_index = Path(__file__).resolve().parent.parent / "web" / "index.html"
 
-    app = FastAPI(title="Multi-Harness Orchestrator", version="1.9.0")
+    app = FastAPI(title="Multi-Harness Orchestrator", version="1.10.0")
     app.state.engine = engine
 
     @app.get("/", response_class=HTMLResponse)

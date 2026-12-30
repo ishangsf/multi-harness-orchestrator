@@ -35,6 +35,9 @@ class GuardrailsConfig:
     fast_related_test_pregate: bool = True
     reasoning_budget: str = "large"  # small | medium | large (pstack setup-pstack 3-tier ladder)
     arena_auto_after_failures: int = 2  # Auto-upgrade batch to dual-engine Arena parallel race after N consecutive failures (0=off)
+    review_convergence_mode: bool = True  # P0/P1/P2 severity convergence gate (P2-only auto-parks into parked_followups)
+    auto_arbitrate_on_review_deadlock: bool = True  # R2 heterogeneous deadlock arbitration on oscillation / repeated green-gate rejects
+    resume_from_blocked_patch: bool = True  # Auto `git apply --index` sanitized blocked patch into fresh worktree on retry
 
 
 @dataclass
@@ -80,6 +83,7 @@ class GateCommandConfig:
     timeout_seconds: int = 180
     required: bool = True
     env: dict[str, str] = field(default_factory=dict)
+    zero_test_check: str = "auto"  # auto | off | maven | node | unittest | pytest | go | cargo
 
 
 @dataclass
@@ -132,9 +136,11 @@ class BatchItem:
     last_commit: str = ""
     last_error: str = ""
     last_patch_file: str = ""
+    last_patch_base_head: str = ""
     escalate_to: str = ""
     consecutive_failures: int = 0
     failure_history: list[str] = field(default_factory=list)
+    review_reject_history: list[dict[str, Any]] = field(default_factory=list)
     strategy: str = "auto"  # auto | standard | arena_race | arena_best_of
     playbook: str = "auto"  # auto | feature | bug-fix | refactoring | perf-issue | visual-parity | tdd
 
@@ -156,6 +162,8 @@ class BatchItem:
             strat = "auto"
         raw_fh = data.get("failure_history") or []
         fh = [str(x).strip() for x in raw_fh if str(x).strip()][-4:] if isinstance(raw_fh, list) else []
+        raw_rh = data.get("review_reject_history") or []
+        rh = [dict(x) for x in raw_rh if isinstance(x, dict)][-4:] if isinstance(raw_rh, list) else []
         return cls(
             id=str(data.get("id") or "").strip(),
             title=str(data.get("title") or data.get("id") or "").strip(),
@@ -169,9 +177,11 @@ class BatchItem:
             last_commit=str(data.get("last_commit") or "").strip(),
             last_error=str(data.get("last_error") or "").strip(),
             last_patch_file=str(data.get("last_patch_file") or "").strip(),
+            last_patch_base_head=str(data.get("last_patch_base_head") or "").strip(),
             escalate_to=str(data.get("escalate_to") or "").strip().lower(),
             consecutive_failures=max(0, int(data.get("consecutive_failures") or 0)),
             failure_history=fh,
+            review_reject_history=rh,
             strategy=strat,
             playbook=normalize_playbook(data.get("playbook")),
         )
@@ -304,10 +314,16 @@ class AuditorVerdict:
                 lvl = str(item.get("level") or "info").strip().lower()
                 if lvl not in ("pass", "info", "warn", "error"):
                     lvl = "info"
+                raw_sev = str(item.get("severity") or "").strip().upper()
+                if raw_sev not in ("P0", "P1", "P2", "INFO"):
+                    raw_sev = ""
+                sev_norm = "info" if raw_sev == "INFO" else raw_sev
                 entry: dict[str, str] = {"level": lvl, "detail": detail}
                 title = str(item.get("title") or "").strip()
                 if title:
                     entry["title"] = title
+                if sev_norm:
+                    entry["severity"] = sev_norm
                 norm_findings.append(entry)
         raw_parked = data.get("parked_followups")
         norm_parked = [str(x).strip() for x in raw_parked if str(x).strip()] if isinstance(raw_parked, list) else []
@@ -355,6 +371,8 @@ class RoundRecord:
     batch_id: str = ""
     worker_model: str = ""
     auditor_model: str = ""
+    arbitration: dict[str, Any] = field(default_factory=dict)
+    salvage_patch_mode: str = ""  # applied_index | applied_3way | fallback_readonly | ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -390,9 +408,11 @@ class ProjectRuntimeState:
     next_slice_difficulty: str = "routine"
     recommended_worker: str = ""
     last_patch_file: str = ""
+    last_patch_base_head: str = ""
     cutoff_time: str = ""  # Runtime override HH:MM (falls back to ProjectConfig.cutoff_time)
     resume_batch_id: str = ""
     failure_history: list[str] = field(default_factory=list)
+    review_reject_history: list[dict[str, Any]] = field(default_factory=list)
     supervisor_agent: str = ""  # antigravity | agy | codex | dsh | ""
     supervisor_model: str = ""
     supervisor_session_id: str = ""
@@ -433,9 +453,11 @@ class ProjectRuntimeState:
             next_slice_difficulty=str(data.get("next_slice_difficulty", "routine") or "routine"),
             recommended_worker=str(data.get("recommended_worker", "") or ""),
             last_patch_file=str(data.get("last_patch_file", "") or ""),
+            last_patch_base_head=str(data.get("last_patch_base_head", "") or ""),
             cutoff_time=str(data.get("cutoff_time", "") or ""),
             resume_batch_id=str(data.get("resume_batch_id", "") or ""),
             failure_history=[str(x).strip() for x in (data.get("failure_history") or []) if str(x).strip()][-4:],
+            review_reject_history=[dict(x) for x in (data.get("review_reject_history") or []) if isinstance(x, dict)][-4:],
             supervisor_agent=str(data.get("supervisor_agent", "") or ""),
             supervisor_model=str(data.get("supervisor_model", "") or ""),
             supervisor_session_id=str(data.get("supervisor_session_id", "") or ""),

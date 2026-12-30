@@ -46,11 +46,19 @@ from .models import (
     StaticRuleConfig,
 )
 from .playbooks import detect_local_pstack, list_playbooks_metadata, normalize_playbook, resolve_effective_playbook
-from .prompts import build_auditor_prompt, build_interrogate_prompt, build_worker_prompt
+from .prompts import build_auditor_prompt, build_deadlock_arbitration_prompt, build_interrogate_prompt, build_worker_prompt
 from .provider_pool import ZCodeProviderPool
+from .review_convergence import (
+    apply_p2_convergence_gate,
+    classify_verdict_findings,
+    count_diff_insertions,
+    detect_review_oscillation,
+    steering_requests_fresh_start,
+)
 from .router import (
     apply_reasoning_budget,
     pick_idle_borrowed_worker,
+    select_arbitrator_slot,
     select_arena_arms,
     select_auditor,
     select_auditor_candidates,
@@ -150,6 +158,9 @@ def enrich_verdict_findings(
         title = str(item.get("title") or "").strip()
         if title:
             entry["title"] = title
+        sev = str(item.get("severity") or "").strip()
+        if sev:
+            entry["severity"] = sev
         normalized.append(entry)
 
     existing_blobs = " ".join(f"{x.get('title', '')} {x.get('detail', '')}" for x in normalized).lower()
@@ -1249,6 +1260,265 @@ class OrchestratorEngine:
             return self.cfg.harnesses.agy_model
         return ""
 
+    def _maybe_resume_salvage_patch(
+        self,
+        project: ProjectConfig,
+        wt: RoundWorktree | None,
+        *,
+        patch_file: str,
+        steering_text: str,
+        round_num: int,
+        batch_id: str = "",
+    ) -> dict[str, Any] | None:
+        """Auto-apply sanitized blocked/rolled-back patch via `git apply --index` into a fresh worktree (v1.10.0)."""
+        if not bool(getattr(self.cfg.guardrails, "resume_from_blocked_patch", True)):
+            return None
+        if wt is None or not wt.active:
+            return None
+        p_str = str(patch_file or "").strip()
+        if not p_str:
+            return None
+        if steering_requests_fresh_start(steering_text):
+            return {
+                "applied": False,
+                "mode": "skipped_fresh_start",
+                "patch_path": p_str,
+                "patch_name": Path(p_str).name,
+                "files": [],
+                "shortstat": "",
+                "reason": "steering_requested_fresh_start",
+            }
+        res = wt.apply_salvage_patch_to_index(p_str)
+        if res.get("applied"):
+            p_dir = self.store.project_dir(project.id)
+            append_decision_tsv_row(
+                p_dir,
+                phase=batch_id or f"round_{round_num}",
+                decision=f"R{round_num} auto-resumed blocked patch via {res['mode']}",
+                why=res.get("shortstat") or f"{len(res.get('files') or [])} staged file(s)",
+                evidence=res.get("patch_name") or p_str,
+                result="patch_resumed",
+            )
+            self._emit_project_event(
+                project.id,
+                "patch_resumed",
+                f"R{round_num} {batch_id or ''} 已自动续修阻塞补丁 ({res['mode']})".strip(),
+                summary=f"已通过 git apply --index 恢复 {res.get('patch_name')}（{res.get('shortstat') or '已暂存'}），进入定点修复模式。",
+                severity="info",
+                data={
+                    "round_id": round_num,
+                    "batch_id": batch_id,
+                    "mode": res["mode"],
+                    "patch_name": res.get("patch_name") or "",
+                    "files": list(res.get("files") or [])[:15],
+                },
+            )
+        return res
+
+    def _apply_convergence_and_deadlock_arbitration(
+        self,
+        *,
+        project: ProjectConfig,
+        exec_project: ProjectConfig,
+        state: ProjectRuntimeState,
+        verdict_obj: AuditorVerdict,
+        metrics_after: dict[str, Any],
+        git_diff: str,
+        regressions: list[str],
+        has_new_commit: bool,
+        worker_name: str,
+        auditor_name: str,
+        round_num: int,
+        batch_id: str,
+        reject_history: list[dict[str, Any]],
+        prompts_dir: Path,
+        logs_dir: Path,
+        cancel_ev: threading.Event,
+        on_pid: Any = None,
+        extra_dirs: list[str] | None = None,
+    ) -> tuple[AuditorVerdict, dict[str, Any], list[dict[str, Any]]]:
+        """Run P0/P1/P2 convergence gate, moving-goalpost oscillation detection, and R2 heterogeneous deadlock arbitration (v1.10.0)."""
+        hard_ok = bool(metrics_after.get("hard_gates_passed"))
+        conv_on = bool(getattr(self.cfg.guardrails, "review_convergence_mode", True))
+        arb_on = bool(getattr(self.cfg.guardrails, "auto_arbitrate_on_review_deadlock", True))
+        updated_hist = [dict(x) for x in (reject_history or []) if isinstance(x, dict)][-4:]
+
+        # 1. P0/P1/P2 deterministic convergence gate (P2-only with green hard gates -> park & release!)
+        conv_res = apply_p2_convergence_gate(
+            verdict_obj,
+            hard_gates_passed=hard_ok,
+            regressions=regressions,
+            has_code_change=has_new_commit,
+            enabled=conv_on,
+        )
+        if conv_res.get("overridden"):
+            parked_p2 = list(conv_res.get("parked_p2") or [])
+            append_decision_tsv_row(
+                self.store.project_dir(project.id),
+                phase=batch_id or f"round_{round_num}",
+                decision=f"R{round_num} P2-only convergence gate released patch",
+                why="; ".join(parked_p2[:3])[:180],
+                evidence=f"0 P0/P1 blockers, {len(parked_p2)} P2 parked",
+                result="p2_converged",
+            )
+            self._emit_project_event(
+                project.id,
+                "p2_converged",
+                f"R{round_num} {batch_id or ''} P2 收敛门禁放行".strip(),
+                summary=f"硬门禁全绿且无 P0/P1 阻断，已自动将 {len(parked_p2)} 条 P2 建议转入 parked_followups 并合入主干。",
+                severity="success",
+                data={"round_id": round_num, "batch_id": batch_id, "parked_p2": parked_p2[:6]},
+            )
+            return verdict_obj, {"mode": "p2_advisory_override", "parked_p2": parked_p2}, updated_hist
+
+        # 2. Track consecutive green-gate rejections & run moving-goalpost oscillation detection + R2 heterogeneous arbitration
+        if verdict_obj.verdict == "correct" and hard_ok and not regressions and has_new_commit and auditor_name:
+            cls = conv_res.get("classification") or classify_verdict_findings(verdict_obj)
+            rej_entry = {
+                "round": round_num,
+                "auditor": auditor_name,
+                "summary": (verdict_obj.reason or "")[:360],
+                "blocking_issues": list(cls.get("blocking") or [verdict_obj.correction_prompt or verdict_obj.reason])[:4],
+                "diff_insertions": count_diff_insertions(git_diff),
+                "hard_gates_passed": True,
+            }
+            updated_hist = [*updated_hist, rej_entry][-4:]
+
+            osc_hit, osc_reason = detect_review_oscillation(updated_hist)
+            deadlock_hit = len(updated_hist) >= 2
+            trigger_reason = (
+                f"移动球门震荡：{osc_reason}"
+                if osc_hit
+                else (f"连续 {len(updated_hist)} 轮 0-Token 硬门禁全绿仍被复核退回（僵局仲裁）" if deadlock_hit else "")
+            )
+            if arb_on and trigger_reason:
+                arb_slot = select_arbitrator_slot(
+                    project,
+                    self.store.load_harnesses(),
+                    self._installed_map(),
+                    worker_harness=worker_name,
+                    auditor_harness=auditor_name,
+                    zcode_pool_has_ready=self._pool_ready_flag(),
+                )
+                if arb_slot is not None:
+                    arb_h = str(arb_slot["harness"])
+                    arb_model = str(arb_slot.get("model_override") or "")
+                    arb_effort = str(arb_slot.get("effort_override") or "")
+                    arb_prompt = build_deadlock_arbitration_prompt(
+                        exec_project,
+                        state,
+                        metrics_after,
+                        git_diff,
+                        worker_harness=worker_name,
+                        rejecting_auditor=auditor_name,
+                        latest_rejection_verdict=verdict_obj.to_dict(),
+                        reject_history=updated_hist,
+                        trigger_reason=trigger_reason,
+                    )
+                    arb_prompt_file = prompts_dir / f"round_{round_num}_arbitrator_{arb_h}.md"
+                    arb_log_file = logs_dir / f"round_{round_num}_arbitrator_{arb_h}.log"
+                    atomic_write_text(arb_prompt_file, arb_prompt)
+                    self.store.mark_harness_used(arb_h)
+                    arb_out = self.harnesses.run_auditor(
+                        harness=arb_h,
+                        repo_path=exec_project.repo_path,
+                        prompt_file=arb_prompt_file,
+                        prompt_text=arb_prompt,
+                        schema_path=Path(self.cfg.schema_path),
+                        log_path=arb_log_file,
+                        timeout_seconds=self.cfg.guardrails.auditor_timeout_minutes * 60,
+                        cancel_event=cancel_ev,
+                        on_pid=on_pid,
+                        extra_dirs=extra_dirs,
+                        model_override=arb_model,
+                        effort_override=arb_effort or "high",
+                    )
+                    if arb_out.structured_json:
+                        arb_v = AuditorVerdict.from_dict(arb_out.structured_json)
+                        apply_p2_convergence_gate(
+                            arb_v,
+                            hard_gates_passed=hard_ok,
+                            regressions=regressions,
+                            has_code_change=has_new_commit,
+                            enabled=conv_on,
+                        )
+                        if arb_v.verdict in ("continue", "done"):
+                            merged_parked = list(verdict_obj.parked_followups or [])
+                            seen_p = {x.strip().lower() for x in merged_parked if x.strip()}
+                            for pf in list(arb_v.parked_followups or []):
+                                if pf.strip().lower() not in seen_p:
+                                    seen_p.add(pf.strip().lower())
+                                    merged_parked.append(pf)
+                            verdict_obj.verdict = "continue"
+                            verdict_obj.drift_detected = False
+                            verdict_obj.correction_prompt = ""
+                            verdict_obj.parked_followups = merged_parked
+                            verdict_obj.reason = (
+                                f"[R2 异构仲裁 ({arb_h}) 放行 · {trigger_reason}] {arb_v.reason}"
+                            ).strip()
+                            if arb_v.findings:
+                                verdict_obj.findings = list(arb_v.findings)
+                            arb_meta = {
+                                "triggered": True,
+                                "arbitrator": arb_h,
+                                "ruling": "release",
+                                "trigger_reason": trigger_reason,
+                                "oscillation": osc_hit,
+                                "log_path": str(arb_log_file),
+                            }
+                            append_decision_tsv_row(
+                                self.store.project_dir(project.id),
+                                phase=batch_id or f"round_{round_num}",
+                                decision=f"R{round_num} R2 arbitrator ({arb_h}) released deadlock",
+                                why=f"{trigger_reason} | {arb_v.reason[:120]}",
+                                evidence=arb_log_file.name,
+                                result="arbitrated_merge",
+                            )
+                            self._emit_project_event(
+                                project.id,
+                                "deadlock_arbitrated",
+                                f"R{round_num} {batch_id or ''} R2 异构仲裁 ({arb_h}) 放行合入".strip(),
+                                summary=f"{trigger_reason}；独立仲裁 {arb_h} 判定无 P0/P1 真缺陷，已放行合入。",
+                                severity="success",
+                                data={"round_id": round_num, "batch_id": batch_id, **arb_meta},
+                            )
+                            return verdict_obj, arb_meta, updated_hist
+                        else:
+                            if arb_v.correction_prompt:
+                                verdict_obj.correction_prompt = arb_v.correction_prompt
+                            if arb_v.findings:
+                                verdict_obj.findings = list(arb_v.findings)
+                            verdict_obj.reason = (
+                                f"[R2 异构仲裁 ({arb_h}) 维持退回 · {trigger_reason}] {arb_v.reason}"
+                            ).strip()
+                            arb_meta = {
+                                "triggered": True,
+                                "arbitrator": arb_h,
+                                "ruling": "uphold_reject",
+                                "trigger_reason": trigger_reason,
+                                "oscillation": osc_hit,
+                                "log_path": str(arb_log_file),
+                            }
+                            append_decision_tsv_row(
+                                self.store.project_dir(project.id),
+                                phase=batch_id or f"round_{round_num}",
+                                decision=f"R{round_num} R2 arbitrator ({arb_h}) upheld rejection",
+                                why=f"{trigger_reason} | {arb_v.reason[:120]}",
+                                evidence=arb_log_file.name,
+                                result="arbitrated_reject",
+                            )
+                            self._emit_project_event(
+                                project.id,
+                                "deadlock_arbitrated",
+                                f"R{round_num} {batch_id or ''} R2 异构仲裁 ({arb_h}) 维持退回".strip(),
+                                summary=f"独立仲裁 {arb_h} 确认存在 P0/P1 真缺陷，已锁定收敛修复清单。",
+                                severity="warn",
+                                data={"round_id": round_num, "batch_id": batch_id, **arb_meta},
+                            )
+                            return verdict_obj, arb_meta, updated_hist
+
+        return verdict_obj, {}, updated_hist
+
     def run_single_round(self, project_id: str, batch_id: str = "") -> RoundRecord:
         project = self._get_project(project_id)
         cancel_ev = self._cancel_worker_events.setdefault(project_id, threading.Event())
@@ -1293,8 +1563,10 @@ class OrchestratorEngine:
                     batch_goal += f"（严格路径白名单：{', '.join(active_batch.allowed_paths)}，严禁修改白名单外文件）"
                 st.next_slice = batch_goal
                 st.failure_history = list(active_batch.failure_history or [])
+                st.review_reject_history = list(active_batch.review_reject_history or [])
                 if active_batch.last_patch_file:
                     st.last_patch_file = active_batch.last_patch_file
+                    st.last_patch_base_head = active_batch.last_patch_base_head
                 # Auto-upgrade to dual-engine Arena horse-racing in worktree mode when consecutive_failures >= threshold
                 arena_thresh = int(getattr(self.cfg.guardrails, "arena_auto_after_failures", 2) or 0)
                 if self.cfg.guardrails.worktree_isolation and (
@@ -1447,6 +1719,17 @@ class OrchestratorEngine:
                     self._save_round_state(project, st)
                     raise RuntimeError(st.blocking_reason)
 
+        # Auto-apply sanitized blocked/rolled-back patch via `git apply --index` into this fresh worktree (v1.10.0)
+        resumed_patch_info = self._maybe_resume_salvage_patch(
+            project,
+            wt,
+            patch_file=st.last_patch_file,
+            steering_text=consumed_steering or st.manual_steering,
+            round_num=round_num,
+            batch_id=(active_batch.id if active_batch is not None else ""),
+        )
+        salvage_patch_mode = str((resumed_patch_info or {}).get("mode") or "")
+
         # Build stateless Worker prompt (referencing the execution repo path)
         prompts_dir = self.store.prompts_dir(project_id)
         logs_dir = self.store.logs_dir(project_id)
@@ -1459,6 +1742,7 @@ class OrchestratorEngine:
             worker_harness=worker_name,
             allowed_paths=(active_batch.allowed_paths if active_batch is not None else None),
             playbook=(active_batch.playbook if active_batch is not None else ""),
+            auto_resumed_patch_info=resumed_patch_info,
         )
         worker_prompt_file = prompts_dir / f"round_{round_num}_worker.md"
         atomic_write_text(worker_prompt_file, worker_prompt)
@@ -1575,9 +1859,10 @@ class OrchestratorEngine:
 
         if worker_outcome.cancelled:
             if wt is not None and wt.active:
-                patch_p = wt.export_patch()
+                patch_p = wt.export_patch(exclude_paths=project.protected_paths)
                 if patch_p:
                     st.last_patch_file = patch_p
+                    st.last_patch_base_head = wt.base_head
             st.round_count = round_num
             st.last_worker = worker_name
             st.last_run_at = now_iso()
@@ -1719,6 +2004,8 @@ class OrchestratorEngine:
             worker_harness=worker_name,
             worker_outcome_summary=worker_summary,
             playbook=(active_batch.playbook if active_batch is not None else ""),
+            reject_history=list(st.review_reject_history or []),
+            convergence_mode=bool(getattr(self.cfg.guardrails, "review_convergence_mode", True)),
         )
         auditor_prompt_file = prompts_dir / f"round_{round_num}_auditor.md"
         atomic_write_text(auditor_prompt_file, auditor_prompt)
@@ -1796,6 +2083,30 @@ class OrchestratorEngine:
             ).strip()
             verdict_obj.reason = "[Hard-Gate Blocked Done] " + verdict_obj.reason
 
+        # 6.2 P0/P1/P2 severity convergence gate + moving-goalpost oscillation detection + R2 heterogeneous deadlock arbitration
+        has_new_commit_any = bool(head_after and head_before and head_after != head_before)
+        verdict_obj, arb_meta, updated_rej_hist = self._apply_convergence_and_deadlock_arbitration(
+            project=project,
+            exec_project=exec_project,
+            state=st,
+            verdict_obj=verdict_obj,
+            metrics_after=metrics_after,
+            git_diff=git_diff,
+            regressions=regressions,
+            has_new_commit=has_new_commit_any,
+            worker_name=worker_name,
+            auditor_name=auditor_name or "",
+            round_num=round_num,
+            batch_id=(active_batch.id if active_batch is not None else ""),
+            reject_history=list(st.review_reject_history or []),
+            prompts_dir=prompts_dir,
+            logs_dir=logs_dir,
+            cancel_ev=cancel_ev,
+            on_pid=_on_pid,
+            extra_dirs=extra_dirs,
+        )
+        st.review_reject_history = updated_rej_hist
+
         # 6.5 Transactional worktree commit/rollback decision (protects main branch from broken/dirty rounds)
         if wt is not None and wt.active:
             wt_dirty = int(git_after.get("tracked_dirty_count", 0))
@@ -1812,16 +2123,28 @@ class OrchestratorEngine:
                 if merged_ok:
                     worktree_merged = True
                     st.last_patch_file = ""
+                    st.last_patch_base_head = ""
+                    st.review_reject_history = []
                 else:
-                    patch_p = wt.export_patch()
+                    patch_p = wt.export_patch(exclude_paths=project.protected_paths)
                     st.last_patch_file = patch_p
+                    st.last_patch_base_head = wt.base_head if patch_p else ""
                     short_head_after = short_head_before
                     verdict_obj.verdict = "correct"
                     verdict_obj.reason = f"[Worktree Merge Failed: {merge_msg}] " + verdict_obj.reason
                     progress_made = False
             else:
-                patch_p = wt.export_patch()
+                patch_p = wt.export_patch(exclude_paths=project.protected_paths)
                 st.last_patch_file = patch_p
+                st.last_patch_base_head = wt.base_head if patch_p else ""
+                if (wt.last_patch_meta or {}).get("skipped_sensitive"):
+                    self._emit_project_event(
+                        project_id,
+                        "blocked_patch_sensitive",
+                        f"R{round_num} 阻塞补丁命中敏感模式，已跳过落盘",
+                        summary="检测到私钥或不可安全脱敏凭据，拒绝将未脱敏补丁写入磁盘。",
+                        severity="warn",
+                    )
                 short_head_after = short_head_before
                 if has_new_commit or wt_dirty > 0:
                     verdict_obj.reason = verdict_obj.reason + "（隔离 worktree 已自动回滚，主分支保持干净未受污染）"
@@ -1882,19 +2205,29 @@ class OrchestratorEngine:
                             b.status = "done"
                             b.last_commit = short_head_after
                             b.last_error = ""
+                            b.last_patch_file = ""
+                            b.last_patch_base_head = ""
                             b.escalate_to = ""
                             b.consecutive_failures = 0
                             b.failure_history = []
+                            b.review_reject_history = []
                             if b.strategy == "arena_race":
                                 b.strategy = "auto"
                     elif verdict_obj.verdict == "human_blocked":
                         b.status = "blocked"
                         b.last_error = verdict_obj.blocking_reason or verdict_obj.reason
+                        b.last_patch_file = st.last_patch_file or b.last_patch_file
+                        b.last_patch_base_head = st.last_patch_base_head or b.last_patch_base_head
+                        b.review_reject_history = list(st.review_reject_history or [])
                         b.escalate_to = ""
                     else:
                         b.consecutive_failures = int(b.consecutive_failures or 0) + 1
                         err_sig = f"[r{round_num}/{worker_name}] {(verdict_obj.correction_prompt or verdict_obj.reason)[:140]}"
                         b.failure_history = [*(b.failure_history or []), err_sig][-4:]
+                        b.review_reject_history = list(st.review_reject_history or [])
+                        if st.last_patch_file:
+                            b.last_patch_file = st.last_patch_file
+                            b.last_patch_base_head = st.last_patch_base_head
                         b.status = "pending"
                         b.last_error = verdict_obj.correction_prompt or verdict_obj.reason
                         if (
@@ -1985,6 +2318,8 @@ class OrchestratorEngine:
             batch_id=active_batch.id if active_batch else "",
             worker_model=worker_eff_model,
             auditor_model=auditor_model_used,
+            arbitration=arb_meta,
+            salvage_patch_mode=salvage_patch_mode,
         )
         self.store.append_run(rec)
         append_decision_tsv_row(
@@ -2139,7 +2474,9 @@ class OrchestratorEngine:
             lane_state.next_slice = batch_goal
             lane_state.pending_correction = batch.last_error or ""
             lane_state.last_patch_file = batch.last_patch_file or ""
+            lane_state.last_patch_base_head = batch.last_patch_base_head or ""
             lane_state.failure_history = list(batch.failure_history or [])
+            lane_state.review_reject_history = list(batch.review_reject_history or [])
             lane_state.active_started_at = started_at
             lane_state.pending_escalation = bool(batch.escalate_to)
             lane_state.recommended_worker = batch.escalate_to or ""
@@ -2187,7 +2524,20 @@ class OrchestratorEngine:
                 head_before = git_before.get("head", "")
             short_head_before = git_before.get("short_head", head_before[:10])
             extra_dirs = list(self._extra_dirs_for(project) or [])
+            if lane_state.last_patch_file and Path(lane_state.last_patch_file).is_file():
+                extra_dirs.append(str(Path(lane_state.last_patch_file).parent))
             untracked_before = snapshot_untracked_files(Path(exec_project.repo_path))
+
+            # Auto-apply sanitized blocked/rolled-back patch via `git apply --index` into this fresh lane worktree (v1.10.0)
+            resumed_patch_info = self._maybe_resume_salvage_patch(
+                project,
+                wt,
+                patch_file=lane_state.last_patch_file,
+                steering_text=lane_state.manual_steering,
+                round_num=round_num,
+                batch_id=batch.id,
+            )
+            salvage_patch_mode = str((resumed_patch_info or {}).get("mode") or "")
 
             # 3. Select Worker for this batch's role (honoring idle-role borrowing when active)
             installed = self._installed_map()
@@ -2226,6 +2576,7 @@ class OrchestratorEngine:
                 worker_harness=worker_name,
                 allowed_paths=batch.allowed_paths,
                 playbook=batch.playbook,
+                auto_resumed_patch_info=resumed_patch_info,
             )
             worker_prompt_file = prompts_dir / f"round_{round_num}_worker.md"
             atomic_write_text(worker_prompt_file, worker_prompt)
@@ -2364,13 +2715,16 @@ class OrchestratorEngine:
             assert worker_outcome is not None
 
             if worker_outcome.cancelled:
-                patch_p = wt.export_patch()
+                patch_p = wt.export_patch(exclude_paths=project.protected_paths)
                 with self._project_merge_lock(project_id):
                     b_list, _ = load_batches(project, self.store.project_dir(project_id))
                     for b in b_list:
                         if b.id == batch.id:
                             b.status = "pending"
                             b.last_error = "Cancelled by operator"
+                            if patch_p:
+                                b.last_patch_file = patch_p
+                                b.last_patch_base_head = wt.base_head
                     save_batches(project, self.store.project_dir(project_id), b_list)
                     st_cur = self.store.load_project_state(project)
                     st_cur.round_count = max(st_cur.round_count, round_num)
@@ -2542,6 +2896,8 @@ class OrchestratorEngine:
                     worker_harness=worker_name,
                     worker_outcome_summary=worker_summary,
                     playbook=batch.playbook,
+                    reject_history=list(lane_state.review_reject_history or []),
+                    convergence_mode=bool(getattr(self.cfg.guardrails, "review_convergence_mode", True)),
                 )
                 auditor_prompt_file = prompts_dir / f"round_{round_num}_auditor.md"
                 atomic_write_text(auditor_prompt_file, auditor_prompt)
@@ -2618,6 +2974,29 @@ class OrchestratorEngine:
                 verdict_obj.drift_detected = True
                 verdict_obj.reason = "[Hard-Gate Blocked Done] " + verdict_obj.reason
 
+            # 5.5 P0/P1/P2 severity convergence gate + moving-goalpost oscillation detection + R2 heterogeneous deadlock arbitration
+            has_new_commit = bool(head_after and head_before and head_after != head_before)
+            verdict_obj, arb_meta, updated_lane_rej_hist = self._apply_convergence_and_deadlock_arbitration(
+                project=project,
+                exec_project=exec_project,
+                state=lane_state,
+                verdict_obj=verdict_obj,
+                metrics_after=metrics_after,
+                git_diff=git_diff,
+                regressions=regressions,
+                has_new_commit=has_new_commit,
+                worker_name=worker_name,
+                auditor_name=auditor_name or "",
+                round_num=round_num,
+                batch_id=batch.id,
+                reject_history=list(lane_state.review_reject_history or []),
+                prompts_dir=prompts_dir,
+                logs_dir=logs_dir,
+                cancel_ev=cancel_ev,
+                on_pid=_on_lane_pid,
+                extra_dirs=extra_dirs or None,
+            )
+
             # 6. OPTIMISTIC LOCK-FREE REBASE & ATOMIC CAS MERGE:
             # Rebase onto moved main AND run full 0-Token post-rebase G2 OUTSIDE `_project_merge_lock` so sibling
             # lanes never queue behind a 3.5-minute mutex! Acquire `_project_merge_lock` ONLY for the <50ms CAS
@@ -2625,7 +3004,6 @@ class OrchestratorEngine:
             self._set_lane_info(project_id, batch.id, phase="merging", harness="")
             self._sync_lanes_to_state(project)
             wt_dirty = int(git_after.get("tracked_dirty_count", 0))
-            has_new_commit = bool(head_after and head_before and head_after != head_before)
             eligible_to_merge = (
                 bool(metrics_after.get("hard_gates_passed"))
                 and not regressions
@@ -2714,14 +3092,24 @@ class OrchestratorEngine:
                     if worktree_merged or not retry_cas:
                         break
 
-            exported_patch = "" if worktree_merged else wt.export_patch()
+            exported_patch = "" if worktree_merged else wt.export_patch(exclude_paths=project.protected_paths)
+            if not worktree_merged and (wt.last_patch_meta or {}).get("skipped_sensitive"):
+                self._emit_project_event(
+                    project_id,
+                    "blocked_patch_sensitive",
+                    f"R{round_num} [{batch.id}] 阻塞补丁命中敏感模式，已跳过落盘",
+                    summary="检测到私钥或不可安全脱敏凭据，拒绝将未脱敏补丁写入磁盘。",
+                    severity="warn",
+                )
 
             with self._project_merge_lock(project_id):
                 st = self.store.load_project_state(project)
                 if worktree_merged:
                     st.last_patch_file = ""
+                    st.last_patch_base_head = ""
                 else:
                     st.last_patch_file = exported_patch
+                    st.last_patch_base_head = wt.base_head if exported_patch else ""
                     short_head_after = short_head_before
                     if merge_failure_reason:
                         verdict_obj.verdict = "correct"
@@ -2752,15 +3140,18 @@ class OrchestratorEngine:
                                 b.last_commit = short_head_after
                                 b.last_error = ""
                                 b.last_patch_file = ""
+                                b.last_patch_base_head = ""
                                 b.escalate_to = ""
                                 b.consecutive_failures = 0
                                 b.failure_history = []
+                                b.review_reject_history = []
                                 if b.strategy == "arena_race":
                                     b.strategy = "auto"
                         elif trunk_churn_deferred:
                             # Trunk moved 3 times consecutively during merge prep -> re-queue cleanly without failure penalty
                             b.status = "pending"
                             b.last_patch_file = exported_patch or b.last_patch_file
+                            b.last_patch_base_head = (wt.base_head if exported_patch else b.last_patch_base_head)
                             b.last_error = "主分支高频合入触发第 3 次变基避让，已无损放回队列重排（附带已验补丁热接力）"
                         elif (
                             zero_code_change
@@ -2782,13 +3173,17 @@ class OrchestratorEngine:
                             b.status = "blocked"
                             b.last_error = verdict_obj.blocking_reason or verdict_obj.reason
                             b.last_patch_file = st.last_patch_file or b.last_patch_file
+                            b.last_patch_base_head = st.last_patch_base_head or b.last_patch_base_head
+                            b.review_reject_history = list(updated_lane_rej_hist)
                             b.escalate_to = ""
                         else:
                             b.consecutive_failures = int(b.consecutive_failures or 0) + 1
                             err_sig = f"[r{round_num}/{worker_name}] {(verdict_obj.correction_prompt or verdict_obj.reason)[:140]}"
                             b.failure_history = [*(b.failure_history or []), err_sig][-4:]
+                            b.review_reject_history = list(updated_lane_rej_hist)
                             if st.last_patch_file:
                                 b.last_patch_file = st.last_patch_file
+                                b.last_patch_base_head = st.last_patch_base_head
                             arena_thresh = int(getattr(self.cfg.guardrails, "arena_auto_after_failures", 2) or 0)
                             # User policy: after 2 consecutive failures, auto-upgrade next attempt to dual-engine Arena parallel race!
                             # Trip hard human_blocked circuit-breaker only if it STILL fails after the Arena upgrade (or when Arena disabled).
@@ -2899,6 +3294,8 @@ class OrchestratorEngine:
                     batch_id=batch.id,
                     worker_model=worker_eff_model,
                     auditor_model=auditor_model_used,
+                    arbitration=arb_meta,
+                    salvage_patch_mode=salvage_patch_mode,
                 )
                 self.store.append_run(rec)
                 why_note = verdict_obj.reason[:160]
@@ -4774,6 +5171,9 @@ class OrchestratorEngine:
                 "worktree_isolation": self.cfg.guardrails.worktree_isolation,
                 "reasoning_budget": self.cfg.guardrails.reasoning_budget,
                 "arena_auto_after_failures": self.cfg.guardrails.arena_auto_after_failures,
+                "review_convergence_mode": bool(getattr(self.cfg.guardrails, "review_convergence_mode", True)),
+                "auto_arbitrate_on_review_deadlock": bool(getattr(self.cfg.guardrails, "auto_arbitrate_on_review_deadlock", True)),
+                "resume_from_blocked_patch": bool(getattr(self.cfg.guardrails, "resume_from_blocked_patch", True)),
             },
             "harnesses": harnesses_out,
             "codex_iq": {
@@ -5525,6 +5925,7 @@ class OrchestratorEngine:
                 **({"env": dict(gc.env)} if gc.env else {}),
                 "timeout_seconds": gc.timeout_seconds,
                 "required": gc.required,
+                **({"zero_test_check": gc.zero_test_check} if getattr(gc, "zero_test_check", "auto") not in ("", "auto") else {}),
             }
             for gc in pcfg.gate_commands
         ]
@@ -5635,6 +6036,7 @@ class OrchestratorEngine:
                             timeout_seconds=int(gc.get("timeout_seconds") or 180),
                             required=bool(gc.get("required", True)),
                             env=gc_env,
+                            zero_test_check=str(gc.get("zero_test_check") or "auto").strip().lower(),
                         )
                     )
                 static_rules = list(existing.forbidden_patterns) if existing else self._preset_gates_and_rules(preset or "generic_git", repo_dir)[1]

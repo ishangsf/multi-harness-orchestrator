@@ -75,6 +75,7 @@
         "additionalProperties": false,
         "required": [
           "level",
+          "severity",
           "title",
           "detail"
         ],
@@ -86,6 +87,15 @@
               "info",
               "warn",
               "error"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "P0",
+              "P1",
+              "P2",
+              "info"
             ]
           },
           "title": {

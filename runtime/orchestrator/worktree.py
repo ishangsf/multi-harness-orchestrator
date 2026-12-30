@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,6 +10,64 @@ from typing import Any
 from .config_loader import resolve_git_exe
 from .gates.common import check_disk_free_gb
 from .state_store import atomic_write_text
+
+_PATCH_UNSAFE_PATH_RE = re.compile(
+    r"[\x00-\x1f:\\*?\[\]]|(^|/)(\.git[^/]*|\.env[^/]*|output|node_modules|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.ssh|\.codex|\.tools|\.github|\.gitea|\.husky)(/|$)|\.(pem|pfx|key|exe|zip|log|dll|p12|pyc|pyo|class)$",
+    re.IGNORECASE,
+)
+_SENSITIVE_TEXT_RE = re.compile(
+    r"(?i)sk-[a-z0-9_-]{16,}|gh[pousr]_[a-z0-9]{15,}|AKIA[0-9A-Z]{16}|BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY|://[^/\s:@]+:[^/\s@]+@|(?:password|passwd|token|api_key|apikey|secret)\s*[:=]\s*['\"]?[^\s'\"\\;,]{8,}"
+)
+_REDACT_SINGLELINE_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"sk-[A-Za-z0-9_-]{16,}"), "<REDACTED_SK_KEY>"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{15,}"), "<REDACTED_GH_TOKEN>"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "<REDACTED_AWS_KEY>"),
+    (re.compile(r"(://[^/\s:@]+:)([^/\s@]+)(@)"), r"\1<REDACTED_PASS>\3"),
+    (
+        re.compile(r"(?i)((?:password|passwd|token|api_key|apikey|secret)\s*[:=]\s*['\"]?)(?!<REDACTED_)([^\s'\"\\;,]{8,})"),
+        r"\1<REDACTED_SECRET>",
+    ),
+)
+
+
+def is_patch_safe_path(rel_path: str) -> bool:
+    """Return False for sensitive, binary, VCS, or dependency paths that must never enter a salvage patch."""
+    norm = str(rel_path or "").replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    norm = norm.lstrip("/")
+    if not norm:
+        return False
+    return _PATCH_UNSAFE_PATH_RE.search(norm) is None
+
+
+def contains_sensitive_text(text: str) -> bool:
+    """Detect raw API keys, tokens, credentials, or private key blocks."""
+    probe = re.sub(r"<REDACTED_[A-Z_]+>", "X", str(text or ""))
+    return bool(_SENSITIVE_TEXT_RE.search(probe))
+
+
+def sanitize_patch_text(patch_text: str) -> tuple[str, int, bool]:
+    """Redact single-line secrets while keeping unified diff line counts valid for `git apply`.
+
+    Returns `(sanitized_text, redacted_count, still_sensitive)`:
+    if `still_sensitive` is True (e.g. multi-line PRIVATE KEY block), caller MUST refuse to persist to disk!
+    """
+    text = str(patch_text or "")
+    if not text.strip():
+        return "", 0, False
+    # Multi-line private key material cannot be safely redacted in-place without invalidating diff/context -> fail-closed
+    if re.search(r"BEGIN\s+[A-Z0-9 ]*PRIVATE\s+KEY", text, re.IGNORECASE):
+        return "", 0, True
+    total_redacted = 0
+    for rx, repl in _REDACT_SINGLELINE_RULES:
+        text, n = rx.subn(repl, text)
+        total_redacted += n
+    # Re-verify zero residual secret patterns (ignoring our own <REDACTED_*> placeholders)
+    still_sensitive = contains_sensitive_text(text)
+    if still_sensitive:
+        return "", total_redacted, True
+    return text, total_redacted, False
 
 # Heavy git-ignored dependency directories that can be safely linked (junction/symlink)
 # into a round worktree so builds/tests work instantly with zero disk duplication.
@@ -195,6 +254,7 @@ class RoundWorktree:
         self.base_head: str = ""
         self.skip_reason: str = ""
         self.last_rebase_meta: dict[str, Any] = {}
+        self.last_patch_meta: dict[str, Any] = {}
 
     def setup(self) -> bool:
         """Create an isolated worktree if main_repo is a clean git repository."""
@@ -638,28 +698,176 @@ class RoundWorktree:
             return False, f"ff-only merge failed: {(merge_res.stderr or merge_res.stdout).strip()[:200]}"
         return True, wt_head
 
-    def export_patch(self) -> str:
-        """Save uncommitted (including newly created untracked files) or unmerged worktree changes as a patch artifact."""
+    def export_patch(self, *, sanitize: bool = True, exclude_paths: list[str] | None = None) -> str:
+        """Save uncommitted (including safe newly created untracked files) or unmerged worktree changes as a sanitized patch artifact."""
+        self.last_patch_meta = {
+            "path": "",
+            "base_head": self.base_head,
+            "shortstat": "",
+            "redacted_count": 0,
+            "skipped_sensitive": False,
+        }
         if not self.active or not self.worktree_dir.is_dir():
             return ""
-        chunks: list[str] = []
-        wt_head = _git(self.worktree_dir, ["rev-parse", "HEAD"]).stdout.strip()
-        if wt_head and self.base_head and wt_head != self.base_head:
-            committed = _git(self.worktree_dir, ["diff", f"{self.base_head}..{wt_head}"], timeout=30).stdout
-            if committed.strip():
-                chunks.append(committed)
-        # Mark newly created untracked files with intent-to-add inside the disposable worktree
-        # so `git diff HEAD` captures 100% of new files (not just edits to existing tracked files).
-        _git(self.worktree_dir, ["add", "-N", "-A"], timeout=30)
-        uncommitted = _git(self.worktree_dir, ["diff", "HEAD"], timeout=30).stdout
-        if uncommitted.strip():
-            chunks.append(uncommitted)
-        if not chunks:
+
+        excl_prefixes = [
+            str(p).strip().replace("\\", "/").lstrip("./").rstrip("/")
+            for p in [*(exclude_paths or []), *self.linked_rel_paths]
+            if str(p).strip()
+        ]
+
+        def _is_allowed_for_patch(rel: str) -> bool:
+            norm = rel.replace("\\", "/")
+            while norm.startswith("./"):
+                norm = norm[2:]
+            norm = norm.lstrip("/")
+            if not is_patch_safe_path(norm):
+                return False
+            for ep in excl_prefixes:
+                if norm == ep or norm.startswith(ep + "/"):
+                    return False
+            return True
+
+        # Mark ONLY safe untracked files with intent-to-add so `git diff` captures new files cleanly
+        untracked_raw = _git(self.worktree_dir, ["ls-files", "--others", "--exclude-standard", "-z"], timeout=20).stdout or ""
+        safe_untracked = [p for p in untracked_raw.split("\0") if p and _is_allowed_for_patch(p)]
+        for idx in range(0, len(safe_untracked), 80):
+            _git(self.worktree_dir, ["add", "-N", "--", *safe_untracked[idx : idx + 80]], timeout=30)
+
+        # Build unified single patch from `self.base_head` covering BOTH committed worktree commits AND working-tree edits
+        # (so `git apply --index` applies cleanly in one pass on a fresh worktree at `base_head`!)
+        changed_raw = _git(self.worktree_dir, ["diff", "--name-only", "--no-renames", self.base_head], timeout=25).stdout or ""
+        safe_changed = [p.strip() for p in changed_raw.splitlines() if p.strip() and _is_allowed_for_patch(p.strip())]
+        if not safe_changed:
             return ""
+
+        diff_res = _git(
+            self.worktree_dir,
+            ["diff", "--binary", "--no-renames", self.base_head, "--", *safe_changed],
+            timeout=45,
+        )
+        raw_patch = diff_res.stdout or ""
+        if not raw_patch.strip():
+            return ""
+
+        shortstat = (
+            _git(self.worktree_dir, ["diff", "--shortstat", "--no-renames", self.base_head, "--", *safe_changed], timeout=20).stdout
+            or ""
+        ).strip()
+
+        redacted_count = 0
+        final_patch = raw_patch
+        if sanitize:
+            final_patch, redacted_count, still_sensitive = sanitize_patch_text(raw_patch)
+            if still_sensitive or not final_patch.strip():
+                self.last_patch_meta.update(
+                    {
+                        "shortstat": shortstat,
+                        "redacted_count": redacted_count,
+                        "skipped_sensitive": True,
+                    }
+                )
+                return ""
+
         self.patches_dir.mkdir(parents=True, exist_ok=True)
         patch_path = self.patches_dir / f"round_{self.round_num}{self.suffix}.patch"
-        atomic_write_text(patch_path, "\n".join(chunks))
+        atomic_write_text(patch_path, final_patch)
+        self.last_patch_meta.update(
+            {
+                "path": str(patch_path),
+                "base_head": self.base_head,
+                "shortstat": shortstat,
+                "files_count": len(safe_changed),
+                "redacted_count": redacted_count,
+                "skipped_sensitive": False,
+            }
+        )
         return str(patch_path)
+
+    def _safe_reset_clean_worktree(self) -> None:
+        """Reset worktree back to `base_head` safely without ever deleting junction targets."""
+        for link in list(self.linked_dirs):
+            _remove_dir_link(link)
+        self.linked_dirs.clear()
+        self.linked_rel_paths.clear()
+        if self.base_head:
+            _git(self.worktree_dir, ["reset", "--hard", self.base_head], timeout=30)
+        else:
+            _git(self.worktree_dir, ["reset", "--hard", "HEAD"], timeout=30)
+        _git(self.worktree_dir, ["clean", "-fd"], timeout=30)
+        self._link_ignored_deps()
+
+    def apply_salvage_patch_to_index(self, patch_path: str | Path) -> dict[str, Any]:
+        """Auto-apply a sanitized blocked/rolled-back patch into this fresh worktree via `git apply --index`.
+
+        Tries exact `git apply --check --index` -> `git apply --index` first, then falls back to `--3way --index`
+        if trunk moved slightly without conflict. On ANY conflict or sensitive-content detection, resets the
+        worktree cleanly back to `base_head` and returns `applied=False` (`mode="fallback_readonly"`).
+        """
+        p = Path(str(patch_path or "").strip())
+        res_fail = {
+            "applied": False,
+            "mode": "fallback_readonly",
+            "patch_path": str(p),
+            "patch_name": p.name if p.name else "",
+            "files": [],
+            "shortstat": "",
+            "reason": "",
+        }
+        if not self.active or not self.worktree_dir.is_dir():
+            res_fail["reason"] = "worktree_not_active"
+            return res_fail
+        if not p.is_file():
+            res_fail["reason"] = "patch_file_missing"
+            return res_fail
+        try:
+            raw_text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            res_fail["reason"] = f"read_error: {exc}"
+            return res_fail
+        if not raw_text.strip():
+            res_fail["reason"] = "empty_patch"
+            return res_fail
+        if contains_sensitive_text(raw_text):
+            res_fail["reason"] = "sensitive_pattern_detected"
+            return res_fail
+
+        applied_mode = ""
+        chk = _git(self.worktree_dir, ["apply", "--check", "--index", str(p)], timeout=30)
+        if chk.returncode == 0:
+            app = _git(self.worktree_dir, ["apply", "--index", str(p)], timeout=45)
+            if app.returncode == 0:
+                applied_mode = "applied_index"
+            else:
+                res_fail["reason"] = (app.stderr or app.stdout or "git apply --index failed").strip()[:220]
+        else:
+            # Main branch may have moved slightly on disjoint lines -> try clean 3-way merge into index
+            app3 = _git(self.worktree_dir, ["apply", "--3way", "--index", str(p)], timeout=45)
+            if app3.returncode == 0:
+                unmerged = (_git(self.worktree_dir, ["diff", "--name-only", "--diff-filter=U"], timeout=15).stdout or "").strip()
+                if not unmerged:
+                    applied_mode = "applied_3way"
+                else:
+                    res_fail["reason"] = f"3way_conflicts: {unmerged[:180]}"
+            else:
+                res_fail["reason"] = (chk.stderr or app3.stderr or "patch does not apply cleanly").strip()[:220]
+
+        if not applied_mode:
+            self._safe_reset_clean_worktree()
+            return res_fail
+
+        staged_raw = _git(self.worktree_dir, ["diff", "--cached", "--name-only", "--no-renames", "-z"], timeout=15).stdout or ""
+        staged_files = [x for x in staged_raw.rstrip("\0").split("\0") if x]
+        shortstat = (_git(self.worktree_dir, ["diff", "--cached", "--shortstat"], timeout=15).stdout or "").strip()
+        return {
+            "applied": True,
+            "mode": applied_mode,
+            "patch_path": str(p),
+            "patch_name": p.name,
+            "files": staged_files,
+            "shortstat": shortstat,
+            "reason": "",
+        }
 
     def cleanup(self) -> None:
         """Safely unlink junctions FIRST, then remove the worktree and temporary branch."""
