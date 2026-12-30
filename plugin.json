@@ -1,8 +1,8 @@
 {
   "name": "multi-harness-orchestrator",
   "displayName": "Multi-Harness Orchestrator",
-  "version": "1.8.0",
-  "description": "零硬编码自包含多 Harness 异构并发与双引擎赛马编排器（v1.8.0）：内置精选 pstack 6 大场景执行剧本（feature/bug-fix/refactoring/perf-issue/visual-parity/tdd）与精简 worker.md 铁律、异构裁判 No-Slop/Laziness 审查视角、主控跟踪会话 pstack 深度协同、开机前 Preflight 自检、原生事件流、可视化门禁试跑/DAG 表单编辑器、Worktree 共享夹具挂载及增量自适应轮询。",
+  "version": "1.9.0",
+  "description": "零硬编码自包含多 Harness 异构并发与软件工厂编排器（v1.9.0）：新增全厂结果 KPI 栏与两级总览/驾驶舱导航、5 列子批流水线看板与全局「需你介入」一键裁定收件箱、并发沙箱微视窗（Mini Computers）、一句话自然语言 4 格工厂蓝图向导，完整继承内置精选 pstack 6 大剧本与 worker.md 纪律内核、主控 Agent 专属跟踪会话、开机前 Preflight 自检与多 Worktree 并发沙箱。",
   "author": {
     "name": "ishangsf",
     "url": "https://github.com/ishangsf"

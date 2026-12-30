@@ -785,6 +785,14 @@ def orchestrator_action(
         )
     elif act == "budget":
         res = _call_backend("POST", "/api/settings/budget", {"budget": text.strip() or "large"})
+    elif act in ("retry-blocked", "arena-blocked", "retry-all-blocked"):
+        sub_act = "arena" if act == "arena-blocked" else ("retry_all" if act == "retry-all-blocked" else "retry")
+        res = _call_backend(
+            "POST",
+            f"/api/projects/{project_id}/needs-you/resolve",
+            {"action": sub_act, "batch_id": batch_id.strip(), "steering": text.strip(), "auto_start": bool(enabled)},
+            timeout=30.0,
+        )
     else:
         raise ValueError(f"Unsupported action: {action}")
     return json.dumps(res, ensure_ascii=False, indent=2)

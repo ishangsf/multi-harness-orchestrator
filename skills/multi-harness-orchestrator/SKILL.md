@@ -3,13 +3,16 @@ name: multi-harness-orchestrator
 description: 接入、配置与控制本地 Multi-Harness Orchestrator（五岗位灵活异构互审与备用接管 + 多 Worktree 并发沙箱与 patch-id 智能变基 + 连续2次失败自动双引擎并行赛马 + 0-Token 符号微地图与硬门禁 + 实跑对抗挑刺 + 三档推理预算 + 班次晨检交接报告）。当用户要配置项目目录、配置前后端/备用接管与异构裁判绑定、打开粒子拓扑编排台、管理并发子批队列、触发赛马或挑刺、切换推理预算或生成交接报告时使用。
 ---
 
-# Multi-Harness Orchestrator 编排技能（v1.8.0 · pstack 剧本内核与主控会话协同版）
+# Multi-Harness Orchestrator 编排技能（v1.9.0 · 软件工厂总览 · 5 列看板 · 并发微视窗 · pstack 剧本内核版）
 
 本插件内置自包含编排内核（默认工作区存储在 `~/.multi-harness-orchestrator/workspace/`），支持用户通过控制台 UI 或 `mho_configure` 手动指定任意外部编排器目录与本地端口（默认 `http://127.0.0.1:8787`），无任何硬编码本机路径。
 
-## 核心编排特性（v1.8.0）
+## 核心编排特性（v1.9.0）
 
-1. **内置精选 `pstack` 执行剧本内核（零顶层 Skill 冲突）与本机协同**：
+1. **软件工厂总览 + 5 列子批看板 + 并发微视窗 + 一句话建厂向导**：
+   - 控制台支持 `🏭 总览 Factory Map ↔ 🎛 驾驶舱 Cockpit` 两级导航与全厂结果 KPI 栏（合入数/一次合入率/回滚率/活跃并发/需你介入）；子批队列支持 `📋 列表 ↔ 🗂 看板`（`Pending → Building → Proving → Needs you → Merged`），并发泳道提供微终端实时尾行流与一键放大日志；内置 0-Token 一句话建厂向导（`/api/factory/blueprint`）生成 4 格工厂蓝图后一键启动。
+   - 全局「需你介入 (Needs you)」收件箱与 `orchestrator_action`（`retry-blocked` / `arena-blocked` / `retry-all-blocked`）支持一键对熔断子批触发双引擎赛马、解锁重试或人工放行。
+2. **内置精选 `pstack` 执行剧本内核（零顶层 Skill 冲突）与本机协同**：
    - 每个子批支持指定场景剧本 `playbook`（`auto` / `feature` / `bug-fix` / `refactoring` / `perf-issue` / `visual-parity` / `tdd`），项目支持开关 `pstack_discipline`（默认开启，自动向 Worker 注入精简 `worker.md` 铁律与场景规则，向异构裁判注入 `Laziness Protocol` / `No-Slop` / `No-Comments` 审查视角）。
    - 若本机同时安装了独立版 `pstack` 插件，主控会话启动时（`mho_launch_supervisor(use_pstack=True)`）会自动检测并指引在架构拆解、影响面分析与错误规则沉淀时联动 `architect` / `blast-radius` / `correct`；未安装时使用内置精简内核无缝工作。
 2. **开机前 5 秒自检 (`Preflight`) + 主控 Agent 专属跟踪会话与原生事件流**：
@@ -44,7 +47,7 @@ description: 接入、配置与控制本地 Multi-Harness Orchestrator（五岗�
 - `mho_configure`：查看或修改用户级目录配置（`~/.multi-harness-orchestrator/settings.json`）。
 - `mho_manage_project`：列出、添加、编辑或移除目标 Git 项目仓库目录（支持 `worktree_link_paths` 与 `gate_commands_json` 无损更新）。
 - `mho_overview`：查询全部 Harness、实时 Token/缓存命中率、ZCode Key 池、并发沙箱与子批队列进度。
-- `orchestrator_action`：执行 `preflight` / `optimize-dag` / `gate` / `dry-run` / `run-once` / `start` / `pause` / `stop` / `burst` / `steering` / `reset-cooldown` / `codex-iq` / `interrogate` / `cleanup-worktrees` / `arena-race` / `arena-best-of` / `budget`。
+- `orchestrator_action`：执行 `preflight` / `optimize-dag` / `retry-blocked` / `arena-blocked` / `retry-all-blocked` / `gate` / `dry-run` / `run-once` / `start` / `pause` / `stop` / `burst` / `steering` / `reset-cooldown` / `codex-iq` / `interrogate` / `cleanup-worktrees` / `arena-race` / `arena-best-of` / `budget`。
 - `mho_switch_primary`：经典模式下切换主力执行层（`dsh` ↔ `zcode`）。
 - `mho_update_model`：更新并持久化 `dsh` / `codex` / `agy` 的全局模型、通道或推理强度。
 - `orchestrator_logs`：读取最新 Worker/裁判日志或项目 `PROGRESS.md`。

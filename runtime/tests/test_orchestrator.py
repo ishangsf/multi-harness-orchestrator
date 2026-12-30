@@ -2612,6 +2612,176 @@ class ProjectUpsertPersistenceAndHotUpgradeTests(unittest.TestCase):
             self.assertFalse(sup_off["supervisor_use_pstack"])
             self.assertNotIn("Attack-the-Premise", sup_off["prompt"])
 
+    def test_v190_factory_kpis_lane_micro_tail_needs_you_resolve_and_blueprint(self) -> None:
+        import json as _json
+        from datetime import datetime
+        from fastapi.testclient import TestClient
+        from orchestrator.batches import read_decisions_tsv
+        from orchestrator.models import RoundRecord
+        from orchestrator.web import create_app
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            repo = root / "factory-app"
+            repo.mkdir()
+            self._init_git_repo(repo)
+            (repo / "requirements.txt").write_text("pytest\n", encoding="utf-8")
+            (repo / "package.json").write_text(
+                _json.dumps({"name": "factory-app", "scripts": {"build": "vite build", "test": "vitest run"}}),
+                encoding="utf-8",
+            )
+            cfg_file = root / "config.yaml"
+            cfg_file.write_text("server:\n  host: 127.0.0.1\n  port: 8787\nprojects: {}\n", encoding="utf-8")
+            app = create_app(str(cfg_file))
+            eng: OrchestratorEngine = app.state.engine
+            client = TestClient(app)
+
+            # 1. Natural-language 0-Token Factory Blueprint synthesizer
+            bp_res = client.post(
+                "/api/factory/blueprint",
+                json={
+                    "prompt": "修复全栈核心回归 bug，明早 7:30 前 4 路并发收口",
+                    "repo_path": str(repo),
+                },
+            )
+            self.assertEqual(bp_res.status_code, 200, bp_res.text)
+            bp = bp_res.json()
+            self.assertEqual(bp["playbook"], "bug-fix")
+            self.assertEqual(bp["cutoff_time"], "07:30")
+            self.assertEqual(bp["max_parallel_batches"], 4)
+            self.assertEqual(bp["preset"], "fullstack_py_node")
+            self.assertTrue(bp["repo_exists"])
+            self.assertEqual(len(bp["workflow"]), 5)
+            gate_names = [g["name"] for g in bp["gate_commands"]]
+            self.assertIn("unit_tests", gate_names)
+            self.assertNotEqual(bp["roles"]["backend_worker"], bp["roles"]["backend_auditor"])
+            self.assertNotEqual(bp["roles"]["frontend_worker"], bp["roles"]["frontend_auditor"])
+
+            # Create project from blueprint
+            up = client.post(
+                "/api/projects",
+                json={
+                    "id": "fac1",
+                    "name": bp["name"],
+                    "repo_path": str(repo),
+                    "preset": bp["preset"],
+                    "gate_commands": bp["gate_commands"],
+                    "max_parallel_batches": bp["max_parallel_batches"],
+                    "cutoff_time": bp["cutoff_time"],
+                    "default_playbook": bp["playbook"],
+                },
+            )
+            self.assertEqual(up.status_code, 200, up.text)
+
+            # Seed 2 merged rounds (1 today) + 1 rolled-back round + 1 cancelled round (excluded from rate)
+            today_iso = datetime.now().strftime("%Y-%m-%dT10:00:00+08:00")
+            for rid, merged, used, verdict_s, fin in (
+                (1, True, True, "continue", today_iso),
+                (2, True, True, "continue", "2026-01-01T10:00:00+08:00"),
+                (3, False, True, "correct", today_iso),
+                (4, False, True, "cancelled", today_iso),
+            ):
+                eng.store.append_run(
+                    RoundRecord(
+                        round_id=rid,
+                        project_id="fac1",
+                        started_at=fin,
+                        finished_at=fin,
+                        duration_seconds=30.0,
+                        worker_harness="dsh",
+                        auditor_harness="agy",
+                        head_before="aaaa111",
+                        head_after="bbbb222" if merged else "aaaa111",
+                        worker_exit_code=0,
+                        worker_timed_out=False,
+                        quota_hit=False,
+                        regressions=[],
+                        worker_log="",
+                        auditor_log="",
+                        worktree_used=used,
+                        worktree_merged=merged,
+                        progress_made=merged,
+                        verdict={"verdict": verdict_s, "progress_pct": 50},
+                    )
+                )
+
+            # Seed batches including 2 blocked batches for Needs-You inbox
+            client.post(
+                "/api/projects/fac1/batches",
+                json={
+                    "batches": [
+                        {"id": "F-01", "title": "Fix auth", "role": "backend", "status": "blocked", "consecutive_failures": 3, "last_error": "Assertion failed"},
+                        {"id": "F-02", "title": "Fix chart", "role": "frontend", "status": "blocked", "consecutive_failures": 2, "last_error": "Timeout"},
+                        {"id": "F-03", "title": "Polish UI", "role": "frontend", "status": "pending"},
+                    ]
+                },
+            )
+
+            # 2. Micro-terminal live_tail & live_modified_count on active_lanes + factory_kpis & needs_you_items
+            codex_log = root / "lane_codex.log"
+            codex_log.write_text(
+                "\n".join([
+                    '{"type":"item.started","item":{"type":"command_execution","command":"npm run test"}}',
+                    '{"type":"item.completed","item":{"type":"command_execution","command":"npm run test","exit_code":0}}',
+                    '{"type":"item.completed","item":{"type":"file_change","changes":[{"path":"src/auth.ts"}]}}',
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (repo / "app.txt").write_text("modified-for-telemetry\n", encoding="utf-8")
+            eng._set_lane_info("fac1", "F-03", round_num=5, phase="worker", harness="codex", worker_log=str(codex_log), worktree_dir=str(repo))
+
+            ov = client.get("/api/overview?compact=1").json()
+            fk = ov["factory_kpis"]
+            self.assertEqual(fk["merged_count"], 2)
+            self.assertEqual(fk["reverted_count"], 1)
+            self.assertEqual(fk["today_merged"], 1)
+            self.assertAlmostEqual(fk["merge_rate_pct"], 66.7, places=1)
+            self.assertAlmostEqual(fk["rollback_rate_pct"], 33.3, places=1)
+            self.assertEqual(fk["needs_you_count"], 2)
+            self.assertEqual(fk["active_lanes"], 1)
+            self.assertEqual(len(ov["needs_you_items"]), 2)
+
+            ln0 = ov["projects"][0]["active_lanes"][0]
+            self.assertGreaterEqual(len(ln0["live_tail"]), 2)
+            self.assertTrue(any("$ npm run test" in x for x in ln0["live_tail"]))
+            self.assertTrue(any("[edit] auth.ts" in x for x in ln0["live_tail"]))
+            self.assertGreaterEqual(ln0["live_modified_count"], 1)
+            eng._clear_lane_info("fac1", "F-03")
+
+            # 3. Needs-You resolver endpoints: arena, skip_done, retry, retry_all
+            r_arena = client.post(
+                "/api/projects/fac1/needs-you/resolve",
+                json={"action": "arena", "batch_id": "F-01", "steering": "Try dual arena"},
+            )
+            self.assertEqual(r_arena.status_code, 200)
+            self.assertEqual(r_arena.json()["resolved_batches"], ["F-01"])
+            b_after1 = {b["id"]: b for b in client.get("/api/projects/fac1/batches").json()["items"]}
+            self.assertEqual(b_after1["F-01"]["status"], "pending")
+            self.assertEqual(b_after1["F-01"]["strategy"], "arena_race")
+
+            r_skip = client.post(
+                "/api/projects/fac1/needs-you/resolve",
+                json={"action": "skip_done", "batch_id": "F-02"},
+            )
+            self.assertEqual(r_skip.status_code, 200)
+            b_after2 = {b["id"]: b for b in client.get("/api/projects/fac1/batches").json()["items"]}
+            self.assertEqual(b_after2["F-02"]["status"], "done")
+            self.assertEqual(b_after2["F-02"]["last_commit"], "human-approved")
+
+            # Re-block F-01 and test retry_all
+            client.post("/api/projects/fac1/batches/F-01", json={"status": "blocked"})
+            r_all = client.post("/api/projects/fac1/needs-you/resolve", json={"action": "retry_all"})
+            self.assertEqual(r_all.status_code, 200)
+            self.assertEqual(r_all.json()["resolved_batches"], ["F-01"])
+            b_after3 = {b["id"]: b for b in client.get("/api/projects/fac1/batches").json()["items"]}
+            self.assertEqual(b_after3["F-01"]["status"], "pending")
+
+            # Verify decisions.tsv audit trail & native human_resolved event
+            dec_rows = read_decisions_tsv(eng.store.project_dir("fac1"))
+            self.assertGreaterEqual(len(dec_rows), 3)
+            evts = client.get("/api/projects/fac1/events?after_seq=0").json()["events"]
+            self.assertTrue(any(e["kind"] == "human_resolved" for e in evts))
+
 
 if __name__ == "__main__":
     unittest.main()

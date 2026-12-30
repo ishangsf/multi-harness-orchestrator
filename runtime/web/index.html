@@ -1330,6 +1330,201 @@
       border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
     }
     .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border); }
+
+    /* ================= v1.9.0 Software Factory Upgrades (#1 ~ #4) ================= */
+    .needs-you-pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; cursor: pointer; transition: all .16s ease;
+      background: rgba(34, 197, 94, 0.10); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.30);
+    }
+    .needs-you-pill:hover { border-color: rgba(34, 197, 94, 0.65); background: rgba(34, 197, 94, 0.16); }
+    .needs-you-pill.has-items {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(234, 88, 12, 0.20));
+      color: #fde68a; border-color: rgba(251, 191, 36, 0.72);
+      box-shadow: 0 0 18px rgba(245, 158, 11, 0.22);
+    }
+    .needs-you-pill.has-items:hover {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.34), rgba(234, 88, 12, 0.28));
+      border-color: #fbbf24;
+    }
+
+    /* #3 Outcome KPI Hero Strip */
+    .factory-kpi-strip {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 960px) { .factory-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .factory-kpi-strip { grid-template-columns: 1fr; } }
+    .fkpi-card {
+      position: relative; overflow: hidden;
+      background: linear-gradient(160deg, rgba(16, 25, 46, 0.92), rgba(9, 15, 29, 0.92));
+      border: 1px solid var(--border); border-radius: 12px; padding: 11px 14px;
+      display: flex; flex-direction: column; gap: 3px; transition: border-color .15s ease, transform .15s ease;
+    }
+    .fkpi-card.clickable { cursor: pointer; }
+    .fkpi-card.clickable:hover { border-color: rgba(56, 189, 248, 0.55); transform: translateY(-1px); }
+    .fkpi-card.is-live {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: linear-gradient(160deg, rgba(14, 34, 66, 0.94), rgba(9, 16, 32, 0.94));
+    }
+    .fkpi-card.is-warn {
+      border-color: rgba(245, 158, 11, 0.68);
+      background: linear-gradient(160deg, rgba(64, 36, 10, 0.65), rgba(14, 18, 32, 0.94));
+      box-shadow: 0 0 22px rgba(245, 158, 11, 0.14);
+    }
+    .fkpi-label { font-size: 11px; color: var(--muted); display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; }
+    .fkpi-val { font-size: 21px; font-weight: 800; letter-spacing: -0.3px; color: #f8fafc; line-height: 1.2; }
+    .fkpi-val.v-good { color: #4ade80; }
+    .fkpi-val.v-info { color: #67e8f9; }
+    .fkpi-val.v-warn { color: #fbbf24; }
+    .fkpi-sub { font-size: 11px; color: #94a3b8; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    /* #3 Two-Tier Factory Map & Breadcrumb */
+    .cockpit-breadcrumb {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+      margin-bottom: 10px; padding: 6px 12px; border-radius: 10px;
+      background: rgba(12, 20, 38, 0.72); border: 1px solid var(--border);
+      font-size: 12px; color: #cbd5e1;
+    }
+    .factory-map-section { display: flex; flex-direction: column; gap: 14px; }
+    .factory-map-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding: 4px 2px;
+    }
+    .factory-map-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px;
+    }
+    .factory-card {
+      background: linear-gradient(165deg, rgba(16, 25, 46, 0.94), rgba(9, 14, 28, 0.94));
+      border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px; cursor: pointer;
+      transition: border-color .16s ease, transform .16s ease, box-shadow .16s ease;
+    }
+    .factory-card:hover {
+      border-color: rgba(56, 189, 248, 0.62); transform: translateY(-2px);
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.55);
+    }
+    .factory-card.is-running { border-color: rgba(56, 189, 248, 0.55); box-shadow: 0 0 22px rgba(56, 189, 248, 0.12); }
+    .factory-card.is-blocked { border-color: rgba(245, 158, 11, 0.68); box-shadow: 0 0 22px rgba(245, 158, 11, 0.14); }
+    .factory-card.is-done { opacity: 0.92; border-color: rgba(34, 197, 94, 0.25); }
+    .factory-card-stats {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+      padding: 8px 10px; border-radius: 9px; background: rgba(5, 10, 22, 0.72); border: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .fc-stat-k { font-size: 10px; color: var(--muted); }
+    .fc-stat-v { font-size: 13px; font-weight: 700; color: #e2e8f0; margin-top: 1px; }
+    .factory-new-card {
+      background: rgba(12, 20, 38, 0.52);
+      border: 1.5px dashed rgba(56, 189, 248, 0.42); border-radius: 14px; padding: 22px 18px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px;
+      cursor: pointer; min-height: 185px; transition: all .16s ease;
+    }
+    .factory-new-card:hover {
+      border-color: rgba(56, 189, 248, 0.92); background: rgba(18, 34, 68, 0.68); transform: translateY(-2px);
+    }
+
+    /* #1 5-Column Pipeline Kanban */
+    .kanban-board {
+      display: grid; grid-template-columns: repeat(5, minmax(156px, 1fr)); gap: 8px;
+      overflow-x: auto; padding-bottom: 4px;
+    }
+    .kb-col {
+      background: rgba(7, 12, 24, 0.78); border: 1px solid rgba(148, 163, 184, 0.16);
+      border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 7px; min-height: 140px;
+    }
+    .kb-col.is-needs-you {
+      border-color: rgba(245, 158, 11, 0.62);
+      background: linear-gradient(180deg, rgba(69, 36, 9, 0.34), rgba(10, 14, 26, 0.85));
+    }
+    .kb-col.is-merged {
+      border-color: rgba(34, 197, 94, 0.30);
+      background: linear-gradient(180deg, rgba(12, 42, 28, 0.25), rgba(8, 13, 24, 0.82));
+    }
+    .kb-col-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      padding-bottom: 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+      font-size: 11px; font-weight: 700; color: #cbd5e1;
+    }
+    .kb-col.is-needs-you .kb-col-head { color: #fde68a; border-bottom-color: rgba(245, 158, 11, 0.30); }
+    .kb-col.is-merged .kb-col-head { color: #86efac; border-bottom-color: rgba(34, 197, 94, 0.24); }
+    .kb-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+    .kb-card {
+      background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 8px; padding: 7px 8px; display: flex; flex-direction: column; gap: 5px;
+      font-size: 11px; transition: border-color .14s ease;
+    }
+    .kb-card:hover { border-color: rgba(56, 189, 248, 0.50); }
+    .kb-card.is-live { border-color: rgba(56, 189, 248, 0.62); background: rgba(14, 32, 62, 0.88); }
+    .kb-card.is-blocked { border-color: rgba(245, 158, 11, 0.65); background: rgba(54, 28, 10, 0.68); }
+    .kb-card.is-done { border-color: rgba(34, 197, 94, 0.28); opacity: 0.90; }
+    .kb-card-title { color: #e2e8f0; font-weight: 600; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .kb-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+    .kb-actions button { padding: 2px 6px; font-size: 10px; border-radius: 5px; }
+
+    /* #2 Multi-Lane Live Micro-Terminals ("Mini Computers Strip") */
+    .mini-computers-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 9px;
+    }
+    .mini-term {
+      background: #040814; border: 1px solid rgba(56, 189, 248, 0.36); border-radius: 10px;
+      overflow: hidden; display: flex; flex-direction: column;
+      box-shadow: 0 6px 20px rgba(2, 6, 23, 0.55), 0 0 0 1px rgba(56, 189, 248, 0.08) inset;
+    }
+    .mini-term.is-auditor { border-color: rgba(168, 85, 247, 0.48); }
+    .mini-term.is-merging { border-color: rgba(34, 197, 94, 0.48); }
+    .mini-term-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 6px 9px; background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14); font-size: 11px;
+    }
+    .mini-term-dots { display: inline-flex; gap: 4px; align-items: center; margin-right: 3px; }
+    .mini-term-dots span { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .mini-term-sub {
+      padding: 5px 9px; background: rgba(10, 17, 34, 0.90);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.10);
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11px; color: #cbd5e1;
+    }
+    .mini-term-sub-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .mini-term-screen {
+      padding: 7px 9px; background: #030712; min-height: 82px; max-height: 112px; overflow-y: auto;
+      font-family: "Cascadia Mono", Consolas, monospace; font-size: 10.5px; line-height: 1.48;
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .mt-ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #94a3b8; }
+    .mt-ln.mt-cmd { color: #38bdf8; }
+    .mt-ln.mt-step { color: #c084fc; }
+    .mt-ln.mt-edit { color: #4ade80; }
+    .mt-ln.mt-ok { color: #86efac; }
+    .mt-ln.mt-err { color: #f87171; }
+    .mt-ln.mt-msg { color: #dbeafe; }
+    .mini-term-foot {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 5px 9px; background: rgba(12, 19, 36, 0.92);
+      border-top: 1px solid rgba(148, 163, 184, 0.12); font-size: 10.5px; color: #94a3b8;
+    }
+
+    /* #4 One-Sentence New Factory 4-Quadrant Blueprint Preview */
+    .bp-quad-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+    }
+    @media (max-width: 720px) { .bp-quad-grid { grid-template-columns: 1fr; } }
+    .bp-quad {
+      background: rgba(7, 12, 24, 0.85); border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 10px; padding: 11px 12px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .bp-quad-head {
+      font-size: 12px; font-weight: 700; color: #e2e8f0;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding-bottom: 5px; border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    }
+    .bp-flow-pills { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .bp-flow-step {
+      padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: rgba(30, 41, 69, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: #cbd5e1;
+    }
+    .bp-flow-step.is-amber { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; background: rgba(245, 158, 11, 0.12); }
+    .bp-flow-step.is-green { border-color: rgba(34, 197, 94, 0.50); color: #86efac; background: rgba(34, 197, 94, 0.12); }
   </style>
 </head>
 <body>
@@ -1338,12 +1533,18 @@
       <div class="brand">
         <div class="brand-icon">M</div>
         <div>
-          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.8.0</span></h1>
-          <div class="sub">多 Worktree 并发沙箱 · pstack 剧本纪律内核 · 主控 Agent 会话跟踪 · 异构交叉审校编排台</div>
+          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.9.0</span></h1>
+          <div class="sub">软件工厂总览 · 5 列流水线看板 · 并发微视窗 · pstack 剧本内核 · 异构交叉审校编排台</div>
         </div>
       </div>
       <div class="row">
-        <select id="global-project-select" onchange="selectGlobalProject(this.value)" title="切换顶部拓扑与路由面板聚焦的目标项目" style="max-width:220px;padding:6px 30px 6px 10px;border-radius:8px;background-color:rgba(15,23,42,.95);color:#e2e8f0;border:1px solid rgba(56,189,248,.38);font-size:12px;font-weight:600;display:none;"></select>
+        <div class="seg-switch" id="workspace-mode-switcher" title="在全厂总览与单项目驾驶舱间切换">
+          <button class="seg-btn" id="sw-ws-factory" onclick="setWorkspaceViewMode('factory')">🏭 总览</button>
+          <button class="seg-btn active-dsh" id="sw-ws-cockpit" onclick="setWorkspaceViewMode('cockpit')">🎛 驾驶舱</button>
+        </div>
+        <select id="global-project-select" onchange="selectGlobalProject(this.value)" title="切换顶部拓扑与路由面板聚焦的目标项目" style="max-width:205px;padding:6px 30px 6px 10px;border-radius:8px;background-color:rgba(15,23,42,.95);color:#e2e8f0;border:1px solid rgba(56,189,248,.38);font-size:12px;font-weight:600;display:none;"></select>
+        <button class="needs-you-pill" id="btn-needs-you" onclick="openNeedsYouModal()" title="全局人工介入收件箱：集中一键处理熔断子批（赛马 / 重试 / 放行）">✓ 0 阻塞</button>
+        <button class="ghost" id="btn-new-factory" onclick="openNewFactoryWizard()" title="一句话描述目标 → 自动生成 4 格工厂蓝图并一键启动">✨ 一句话建厂</button>
         <button class="primary" id="btn-global-launch" onclick="openGlobalLaunchModal()" title="执行 5 秒开机自检，选定主控跟踪 Agent 并新起专属跟踪会话启动任务">🚀 启动任务 / 主控跟踪</button>
         <button class="ghost" id="btn-global-events" onclick="openGlobalEventsModal()" title="查看当前聚焦项目的原生事件流与主控 Agent 跟踪状态">📬 事件流</button>
         <span class="badge b-chip mono" id="last-sync">--:--:--</span>
@@ -1355,7 +1556,12 @@
   </header>
 
   <main>
-    <section class="flow-panel">
+    <section class="factory-kpi-strip" id="factory-kpi-strip"></section>
+    <section class="factory-map-section" id="factory-map-section" style="display:none;"></section>
+
+    <div id="cockpit-workspace">
+      <div class="cockpit-breadcrumb" id="cockpit-breadcrumb" style="display:none;"></div>
+      <section class="flow-panel">
       <div class="flow-header">
         <div class="flow-title-group">
           <span class="flow-title" id="flow-panel-title">Agent 协同拓扑 &amp; 实时工作流转</span>
@@ -1403,6 +1609,7 @@
     </section>
 
     <section class="projects-grid" id="projects-grid"></section>
+    </div>
   </main>
 
   <!-- Quick-Config Modal -->
@@ -1447,11 +1654,15 @@
     const activityTabs = {};
     const sideTabs = {};
     const batchModuleFilter = {};
+    const batchViewMode = {};
     const batchRowExpanded = {};
     const archivedProjectExpanded = {};
     const historyRunsExpanded = {};
     let historyArchiveCollapsed = false;
     let flowViewMode = 'topo';
+    let workspaceViewMode = (() => {
+      try { return localStorage.getItem('mho_ws_view') === 'factory' ? 'factory' : 'cockpit'; } catch { return 'cockpit'; }
+    })();
     let latestOverview = null;
     let lastOverviewRev = 0;
     let pollTimerId = null;
@@ -1464,6 +1675,630 @@
     })();
     let lastTopoSig = '';
     let lastProjectsSig = '';
+
+    function applyWorkspaceViewDom() {
+      const mapEl = document.getElementById('factory-map-section');
+      const cockEl = document.getElementById('cockpit-workspace');
+      const bFac = document.getElementById('sw-ws-factory');
+      const bCock = document.getElementById('sw-ws-cockpit');
+      const isFac = workspaceViewMode === 'factory';
+      if (mapEl) mapEl.style.display = isFac ? 'flex' : 'none';
+      if (cockEl) cockEl.style.display = isFac ? 'none' : '';
+      if (bFac) bFac.className = 'seg-btn' + (isFac ? ' active-dsh' : '');
+      if (bCock) bCock.className = 'seg-btn' + (!isFac ? ' active-dsh' : '');
+    }
+
+    function setWorkspaceViewMode(mode) {
+      workspaceViewMode = mode === 'factory' ? 'factory' : 'cockpit';
+      try { localStorage.setItem('mho_ws_view', workspaceViewMode); } catch {}
+      applyWorkspaceViewDom();
+      if (latestOverview) {
+        renderFactoryKpiStrip();
+        renderCockpitBreadcrumb();
+        if (workspaceViewMode === 'factory') {
+          renderFactoryMap();
+          if (flowRafId) { cancelAnimationFrame(flowRafId); flowRafId = 0; }
+        } else {
+          syncResponsiveStage();
+          renderTopologyNodes(true);
+          renderProjects(latestOverview.projects || [], true);
+          scheduleFlowFrame(true);
+        }
+      }
+    }
+
+    function enterProjectCockpit(pid) {
+      selectedProjectId = String(pid || '').trim();
+      try {
+        if (selectedProjectId) localStorage.setItem('mho_selected_project', selectedProjectId);
+      } catch {}
+      workspaceViewMode = 'cockpit';
+      try { localStorage.setItem('mho_ws_view', 'cockpit'); } catch {}
+      applyWorkspaceViewDom();
+      selectGlobalProject(selectedProjectId);
+    }
+
+    function renderCockpitBreadcrumb() {
+      const el = document.getElementById('cockpit-breadcrumb');
+      if (!el) return;
+      const proj = getPrimaryProject();
+      if (!proj || workspaceViewMode === 'factory') {
+        el.style.display = 'none';
+        return;
+      }
+      const cfg = proj.config || {};
+      const st = proj.state || {};
+      const k = proj.kpis || {};
+      el.style.display = 'flex';
+      el.innerHTML = `
+        <div class="row" style="gap:8px;">
+          <button class="ghost" style="padding:3px 9px;font-size:11.5px;" onclick="setWorkspaceViewMode('factory')">← 工厂总览</button>
+          <span style="color:var(--muted);">›</span>
+          <strong style="color:#f1f5f9;">${esc(cfg.name || cfg.id)}</strong>
+          <span class="badge b-chip mono" style="font-size:10px;">${esc(cfg.id)}</span>
+          ${cfg.default_playbook && cfg.default_playbook !== 'auto' ? `<span class="badge b-burst mono" style="font-size:10px;">🎭 ${esc(cfg.default_playbook)}</span>` : ''}
+          ${statusBadge(st)}
+        </div>
+        <div class="row" style="gap:8px;">
+          <span class="sub mono">本厂合入 ${Number(k.merged_count || 0)} · 合入率 ${Number(k.merge_rate_pct || 0)}% · 回滚率 ${Number(k.rollback_rate_pct || 0)}%</span>
+        </div>`;
+    }
+
+    function updateNeedsYouPill() {
+      const btn = document.getElementById('btn-needs-you');
+      if (!btn || !latestOverview) return;
+      const items = Array.isArray(latestOverview.needs_you_items) ? latestOverview.needs_you_items : [];
+      const n = items.length;
+      btn.classList.toggle('has-items', n > 0);
+      btn.innerHTML = n > 0
+        ? `<span class="pulse-dot" style="background:#fbbf24;"></span>🟠 ${n} 项需介入`
+        : '✓ 0 阻塞';
+    }
+
+    function renderFactoryKpiStrip() {
+      const el = document.getElementById('factory-kpi-strip');
+      if (!el || !latestOverview) return;
+      const fk = latestOverview.factory_kpis || {};
+      const merged = Number(fk.merged_count || 0);
+      const todayMerged = Number(fk.today_merged || 0);
+      const mergePct = Number(fk.merge_rate_pct || 0);
+      const rbPct = Number(fk.rollback_rate_pct || 0);
+      const reverted = Number(fk.reverted_count || 0);
+      const activeLanes = Number(fk.active_lanes || 0);
+      const activeProjs = Number(fk.active_projects || 0);
+      const totalProjs = Number(fk.total_projects || 0);
+      const needsCnt = Number(fk.needs_you_count || 0);
+
+      el.innerHTML = `
+        <div class="fkpi-card clickable" title="点击切换到软件工厂总览视图" onclick="setWorkspaceViewMode(workspaceViewMode === 'factory' ? 'cockpit' : 'factory')">
+          <div class="fkpi-label">
+            <span>✅ 累计合入 (Merged)</span>
+            <span class="badge b-ok mono" style="padding:0 6px;font-size:10px;">一次合入率 ${mergePct}%</span>
+          </div>
+          <div class="fkpi-val v-good mono">${merged} <span style="font-size:12px;font-weight:600;color:#86efac;">${todayMerged > 0 ? `今日 +${todayMerged}` : `共 ${Number(fk.total_runs || 0)} 轮`}</span></div>
+          <div class="fkpi-sub"><span>总工厂 ${totalProjs} · 已归档 ${Number(fk.completed_projects || 0)}</span></div>
+        </div>
+
+        <div class="fkpi-card">
+          <div class="fkpi-label">
+            <span>🛡 沙箱回滚率 (Roll back)</span>
+            <span class="badge ${rbPct <= 25 ? 'b-wt' : 'b-warn'} mono" style="padding:0 6px;font-size:10px;">主干 100% 干净</span>
+          </div>
+          <div class="fkpi-val ${rbPct <= 25 ? 'v-info' : 'v-warn'} mono">${rbPct}% <span style="font-size:12px;font-weight:600;color:#94a3b8;">(${reverted} 次自动回滚)</span></div>
+          <div class="fkpi-sub"><span>0-Token 硬门禁与异构裁判自动拦截</span></div>
+        </div>
+
+        <div class="fkpi-card ${activeLanes > 0 ? 'is-live' : ''} clickable" title="点击进入驾驶舱查看并发沙箱微视窗" onclick="setWorkspaceViewMode('cockpit')">
+          <div class="fkpi-label">
+            <span>⚡ 活跃并发 (Working)</span>
+            <span class="badge ${activeLanes > 0 ? 'b-run' : 'b-chip'} mono" style="padding:0 6px;font-size:10px;">${activeLanes > 0 ? '实时推进中' : '空闲待命'}</span>
+          </div>
+          <div class="fkpi-val ${activeLanes > 0 ? 'v-info' : ''} mono">${activeLanes} <span style="font-size:12px;font-weight:600;color:#94a3b8;">路并发沙箱</span></div>
+          <div class="fkpi-sub"><span>${activeProjs > 0 ? `${activeProjs} 个活跃工厂就绪` : '全部历史工厂已归档 · 可随时新建'}</span></div>
+        </div>
+
+        <div class="fkpi-card ${needsCnt > 0 ? 'is-warn' : ''} clickable" title="点击打开全局人工介入收件箱，一键赛马 / 重试 / 放行" onclick="openNeedsYouModal()">
+          <div class="fkpi-label">
+            <span>🟠 需你介入 (Needs you)</span>
+            <span class="badge ${needsCnt > 0 ? 'b-warn' : 'b-ok'} mono" style="padding:0 6px;font-size:10px;">${needsCnt > 0 ? '待决策 ↗' : '零阻塞'}</span>
+          </div>
+          <div class="fkpi-val ${needsCnt > 0 ? 'v-warn' : 'v-good'} mono">${needsCnt} <span style="font-size:12px;font-weight:600;color:${needsCnt > 0 ? '#fde68a' : '#86efac'};">${needsCnt > 0 ? '项等待裁定' : '全自动巡航'}</span></div>
+          <div class="fkpi-sub"><span>${needsCnt > 0 ? '点击立即查看阻塞根因并一键解除' : '无需人工介入，点此查看历史决策'}</span></div>
+        </div>`;
+    }
+
+    function renderFactoryMap() {
+      const el = document.getElementById('factory-map-section');
+      if (!el || !latestOverview) return;
+      const projects = latestOverview.projects || [];
+      const activeProjs = projects.filter(p => (p.state || {}).status !== 'done');
+      const doneProjs = projects.filter(p => (p.state || {}).status === 'done');
+
+      const renderCard = (p, isArchived = false) => {
+        const cfg = p.config || {};
+        const st = p.state || {};
+        const k = p.kpis || {};
+        const b = p.batches || {};
+        const la = p.live_activity || {};
+        const isRunning = st.status === 'running' || Boolean(p.loop_alive);
+        const isBlocked = st.status === 'human_blocked' || Number(k.needs_you_count || 0) > 0;
+        const pct = b.enabled ? Number(b.pct || 0) : (la.checklist_total > 0 ? Math.round((la.checklist_done / la.checklist_total) * 100) : Number((st.last_verdict || {}).progress_pct || 0));
+        const roles = cfg.roles || {};
+        const beH = (roles.backend_worker && roles.backend_worker.harness) || cfg.primary_worker || 'dsh';
+        const baH = (roles.backend_auditor && roles.backend_auditor.harness) || 'agy';
+        const feH = (roles.frontend_worker && roles.frontend_worker.harness) || 'agy';
+        const faH = (roles.frontend_auditor && roles.frontend_auditor.harness) || 'codex';
+        const cls = isRunning ? 'is-running' : (isBlocked ? 'is-blocked' : (isArchived ? 'is-done' : ''));
+        return `
+          <div class="factory-card ${cls}" onclick="enterProjectCockpit('${esc(cfg.id)}')">
+            <div class="row-nowrap" style="gap:8px;">
+              <div style="min-width:0;">
+                <div style="font-size:14px;font-weight:700;color:#f8fafc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(cfg.name || cfg.id)}</div>
+                <div class="sub mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(cfg.id)} · ${esc(cfg.repo_path || '')}</div>
+              </div>
+              <div style="flex-shrink:0;">${statusBadge(st)}</div>
+            </div>
+
+            <div class="row" style="gap:5px;justify-content:flex-start;">
+              <span class="badge b-chip mono" style="font-size:10px;">⚡ ${Number(cfg.max_parallel_batches || 1)}路</span>
+              <span class="badge b-cyan mono" style="font-size:10px;">BE ${esc(beH)}→${esc(baH)} · FE ${esc(feH)}→${esc(faH)}</span>
+              ${cfg.default_playbook && cfg.default_playbook !== 'auto' ? `<span class="badge b-burst mono" style="font-size:10px;">🎭 ${esc(cfg.default_playbook)}</span>` : ''}
+              ${Number(k.needs_you_count || 0) > 0 ? `<span class="badge b-warn mono" style="font-size:10px;">🟠 ${k.needs_you_count} 阻塞</span>` : ''}
+            </div>
+
+            <div>
+              <div class="row-nowrap" style="font-size:11px;margin-bottom:4px;">
+                <span class="sub">${b.enabled ? `子批 ${b.done}/${b.total}` : (la.checklist_total > 0 ? `路线图 ${la.checklist_done}/${la.checklist_total}` : '推进进度')}</span>
+                <span class="mono" style="color:${pct >= 100 ? '#4ade80' : '#7dd3fc'};font-weight:700;">${pct}%</span>
+              </div>
+              <div class="prog-track ${isRunning ? 'is-running' : ''}"><div class="prog-fill" style="width:${Math.max(0, Math.min(100, pct))}%"></div></div>
+            </div>
+
+            <div class="factory-card-stats mono">
+              <div><div class="fc-stat-k">累计合入</div><div class="fc-stat-v" style="color:#4ade80;">${Number(k.merged_count || 0)} <span style="font-size:10px;color:#94a3b8;">(${Number(k.merge_rate_pct || 0)}%)</span></div></div>
+              <div><div class="fc-stat-k">沙箱回滚</div><div class="fc-stat-v" style="color:${Number(k.rollback_rate_pct || 0) > 30 ? '#fbbf24' : '#cbd5e1'};">${Number(k.reverted_count || 0)} <span style="font-size:10px;color:#94a3b8;">(${Number(k.rollback_rate_pct || 0)}%)</span></div></div>
+              <div><div class="fc-stat-k">活跃泳道</div><div class="fc-stat-v" style="color:${Number(k.active_lanes_count || 0) > 0 ? '#67e8f9' : '#94a3b8'};">${Number(k.active_lanes_count || 0)} / ${Number(cfg.max_parallel_batches || 1)}</div></div>
+            </div>
+
+            <div class="row-nowrap" style="padding-top:2px;">
+              <span class="sub mono">${isArchived ? '🔒 只读历史归档' : (st.supervisor_agent ? `🎯 主控 ${st.supervisor_agent}` : '点击进入项目驾驶舱')}</span>
+              <div class="btn-group" onclick="event.stopPropagation()">
+                ${!isArchived && !isRunning ? `<button class="primary" style="padding:3px 9px;font-size:11px;" onclick="openLaunchTaskModal('${esc(cfg.id)}')">🚀 启动</button>` : ''}
+                ${Number(k.needs_you_count || 0) > 0 ? `<button class="warn-soft" style="padding:3px 9px;font-size:11px;" onclick="openNeedsYouModal('${esc(cfg.id)}')">🟠 处理阻塞</button>` : ''}
+                <button class="ghost" style="padding:3px 9px;font-size:11px;" onclick="enterProjectCockpit('${esc(cfg.id)}')">进入驾驶舱 ↗</button>
+              </div>
+            </div>
+          </div>`;
+      };
+
+      const newFactoryCardHtml = `
+        <div class="factory-new-card" onclick="openNewFactoryWizard()">
+          <div style="font-size:28px;line-height:1;">✨</div>
+          <strong style="font-size:14.5px;color:#e0f2fe;">+ 新建软件工厂</strong>
+          <div class="sub" style="max-width:250px;line-height:1.55;">一句话描述需求与收口时间 → 自动生成 4 格工厂蓝图（目标 / 五岗位分工 / 5 阶段流水线 / 0-Token 硬门禁）</div>
+          <span class="badge b-cyan" style="margin-top:4px;">0-Token 即时蓝图预览 →</span>
+        </div>`;
+
+      el.innerHTML = `
+        <div class="factory-map-head">
+          <div>
+            <strong style="font-size:15px;color:#f8fafc;">🏭 软件工厂总览 (Factory Map)</strong>
+            <span class="sub" style="margin-left:8px;">活跃工厂 ${activeProjs.length} · 历史只读归档 ${doneProjs.length} · 点击任意卡片钻取单厂驾驶舱</span>
+          </div>
+          <div class="btn-group">
+            <button class="primary" onclick="openNewFactoryWizard()">✨ 一句话新建工厂</button>
+            <button class="ghost" onclick="setWorkspaceViewMode('cockpit')">返回驾驶舱 ↗</button>
+          </div>
+        </div>
+        <div class="factory-map-grid">
+          ${activeProjs.map(p => renderCard(p, false)).join('')}
+          ${newFactoryCardHtml}
+        </div>
+        ${doneProjs.length ? `
+          <div class="history-archive" style="margin-top:4px;">
+            <div class="history-archive-head" onclick="toggleHistoryArchive(); renderFactoryMap();">
+              <div class="row" style="gap:8px;">
+                <strong style="font-size:13px;color:#e2e8f0;">📚 历史已完成工厂 (${doneProjs.length} · 只读归档)</strong>
+                <span class="sub">历史项目不再支持重复启动，可点击进入只读审计与交接报告</span>
+              </div>
+              <span class="badge b-chip mono">${historyArchiveCollapsed ? '展开工厂卡片 ▾' : '收起 ▴'}</span>
+            </div>
+            ${!historyArchiveCollapsed ? `<div class="factory-map-grid" style="padding:12px;">${doneProjs.map(p => renderCard(p, true)).join('')}</div>` : ''}
+          </div>` : ''}`;
+    }
+
+    // ================= #1 Global Needs-You Inbox Modal & Resolver =================
+    async function resolveNeedsYouItem(pid, action, batchId = '', autoStart = false, btnEl = null, steerInputId = '') {
+      const steerEl = steerInputId ? document.getElementById(steerInputId) : null;
+      const steering = steerEl ? (steerEl.value || '').trim() : '';
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        const res = await api(`/api/projects/${pid}/needs-you/resolve`, 'POST', {
+          action,
+          batch_id: batchId,
+          steering,
+          auto_start: Boolean(autoStart),
+        });
+        const labelMap = { retry: '已解锁重试', arena: '已激活双引擎 Arena 赛马', skip_done: '已人工放行标记完成', retry_all: '已全部解锁重试' };
+        toast(`${labelMap[action] || '已处理'} · ${(res.resolved_batches || []).join(', ') || pid}${res.started ? '（已恢复运行）' : ''}`, 'ok');
+        await refresh(true);
+        const modalEl = document.getElementById('cfg-modal');
+        if (modalEl && modalEl.classList.contains('open') && document.getElementById('needs-you-modal-root')) {
+          openNeedsYouModal();
+        }
+      } catch (e) {
+        toast('处理失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
+    function openNeedsYouModal(filterPid = '') {
+      const allItems = Array.isArray(latestOverview && latestOverview.needs_you_items) ? latestOverview.needs_you_items : [];
+      const items = filterPid ? allItems.filter(x => x.project_id === filterPid) : allItems;
+      const byProj = new Map();
+      for (const it of items) {
+        if (!byProj.has(it.project_id)) byProj.set(it.project_id, { name: it.project_name || it.project_id, list: [] });
+        byProj.get(it.project_id).list.push(it);
+      }
+
+      const bodyHtml = items.length === 0
+        ? `<div class="key-box" style="align-items:center;text-align:center;padding:26px 16px;gap:8px;">
+             <div style="font-size:28px;">✅</div>
+             <strong style="font-size:14px;color:#86efac;">当前零阻塞 · 全厂自动化运行健康</strong>
+             <div class="sub">没有任何熔断子批或等待人工确认的项目。出现连续失败熔断或 <code>human_blocked</code> 时，会自动汇聚到此收件箱供你一键裁定。</div>
+           </div>`
+        : Array.from(byProj.entries()).map(([pid, grp], gIdx) => `
+          <div class="key-box" style="border-color:rgba(245,158,11,.42);gap:9px;">
+            <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
+              <div class="row" style="gap:7px;">
+                <strong style="font-size:13px;color:#fde68a;">${esc(grp.name)}</strong>
+                <span class="badge b-chip mono">${esc(pid)}</span>
+                <span class="badge b-warn mono">${grp.list.length} 项待裁定</span>
+              </div>
+              <div class="btn-group">
+                <button class="warn-soft" style="padding:3px 9px;font-size:11px;" onclick="resolveNeedsYouItem('${esc(pid)}','retry_all','',true,this,'ny-steer-${gIdx}')">↻ 全部解锁并恢复运行</button>
+                <button class="ghost" style="padding:3px 8px;font-size:11px;" onclick="closeConfigModal(); enterProjectCockpit('${esc(pid)}');">进驾驶舱 ↗</button>
+              </div>
+            </div>
+            <input id="ny-steer-${gIdx}" placeholder="可选：附带一条人工纠偏指示（点击下方任意操作时同步写入下一轮 Prompt）" style="background:rgba(5,10,22,.82);border:1px solid rgba(148,163,184,.24);border-radius:7px;padding:6px 9px;color:#e2e8f0;font-size:12px;" />
+            <div style="display:flex;flex-direction:column;gap:7px;">
+              ${grp.list.map(it => `
+                <div style="padding:9px 11px;border-radius:8px;background:rgba(15,23,42,.86);border:1px solid rgba(245,158,11,.35);display:flex;flex-direction:column;gap:6px;">
+                  <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
+                    <div class="row" style="gap:6px;">
+                      ${it.batch_id ? `<span class="badge b-warn mono" style="font-weight:700;">${esc(it.batch_id)}</span>` : '<span class="badge b-err">项目级阻塞</span>'}
+                      <strong style="font-size:12.5px;color:#f8fafc;">${esc(it.title || it.batch_id || pid)}</strong>
+                      ${Number(it.consecutive_failures || 0) > 0 ? `<span class="badge b-err mono" style="font-size:10px;">连败 ${Number(it.consecutive_failures)} 次</span>` : ''}
+                    </div>
+                    <div class="btn-group">
+                      ${it.can_arena && it.batch_id ? `<button class="primary" style="padding:3px 8px;font-size:11px;" onclick="resolveNeedsYouItem('${esc(pid)}','arena','${esc(it.batch_id)}',true,this,'ny-steer-${gIdx}')">🏟 双引擎赛马</button>` : ''}
+                      <button class="ghost" style="padding:3px 8px;font-size:11px;" onclick="resolveNeedsYouItem('${esc(pid)}','retry','${esc(it.batch_id || '')}',false,this,'ny-steer-${gIdx}')">↻ 解锁重试</button>
+                      ${it.batch_id ? `<button class="ghost" style="padding:3px 8px;font-size:11px;color:#86efac;" onclick="resolveNeedsYouItem('${esc(pid)}','skip_done','${esc(it.batch_id)}',false,this,'ny-steer-${gIdx}')">✓ 人工放行</button>` : ''}
+                    </div>
+                  </div>
+                  <div class="sub" style="color:#fca5a5;line-height:1.45;">根因：${esc(it.reason || '连续未合入已自动熔断')}</div>
+                </div>`).join('')}
+            </div>
+          </div>`).join('');
+
+      openDetailModal(`
+        <div id="needs-you-modal-root" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="modal-head">
+            <h3>🟠 需你介入收件箱 (Needs you · ${items.length})</h3>
+            <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
+          </div>
+          <div class="sub">集中展示全部需要人类工程师拍板的熔断子批与阻塞项目。所有操作均写入 <code>decisions.tsv</code> 审计轨迹并通知主控跟踪会话。</div>
+          ${bodyHtml}
+          <div class="modal-foot">
+            <button onclick="closeConfigModal()">关闭</button>
+          </div>
+        </div>
+      `);
+    }
+
+    // ================= #4 One-Sentence Natural-Language New Factory Wizard =================
+    let _nfWizardDraft = { prompt: '', repo_path: '', project_id: '', blueprint: null, supAgent: 'antigravity', supModel: 'flash', usePstack: true };
+
+    function openNewFactoryWizard(prefillRepo = '') {
+      const existingRepos = Array.from(new Set(
+        ((latestOverview && latestOverview.projects) || []).map(p => (p.config && p.config.repo_path) || '').filter(Boolean)
+      ));
+      if (prefillRepo) _nfWizardDraft.repo_path = prefillRepo;
+      else if (!_nfWizardDraft.repo_path && existingRepos.length) _nfWizardDraft.repo_path = existingRepos[0];
+
+      const samplePrompts = [
+        '修复全栈核心回归 bug，严格跑通单测，明早 7:30 前 3 路并发收口',
+        '重构核心性能热点，开启 perf-issue 剧本并对比基准指标，2 路并发推进',
+        '按设计稿 1:1 对齐前端界面交互，启用 visual-parity 剧本与异构交叉审校',
+      ];
+      const repoChipsHtml = existingRepos.length
+        ? `<div class="preset-chips">${existingRepos.map(rp => {
+            const base = rp.split(/[\\/]/).filter(Boolean).pop() || rp;
+            const safeRp = esc(rp).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `<span class="preset-chip" title="${esc(rp)}" onclick="setInputVal('nf-repo','${safeRp}')">📁 ${esc(base)}</span>`;
+          }).join('')}</div>`
+        : '';
+
+      openDetailModal(`
+        <div class="modal-head">
+          <h3>✨ 一句话新建软件工厂 (Natural-Language Factory Wizard)</h3>
+          <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
+        </div>
+        <div class="sub">像跟团队发指令一样用一句话描述目标、并发数或收口时间。编排器 <strong>0-Token 即时解析</strong>仓库硬门禁、<code>pstack</code> 剧本与异构五岗位团队，生成 4 格可视化蓝图供确认后一键启动。</div>
+
+        <div class="key-box" style="gap:8px;">
+          <label style="font-size:12px;font-weight:700;color:#e2e8f0;">1. 一句话描述你的软件工厂目标</label>
+          <textarea id="nf-prompt" style="min-height:84px;background:#050a16;border:1px solid rgba(56,189,248,.34);border-radius:9px;padding:10px;color:#f1f5f9;font-size:13px;line-height:1.5;resize:vertical;" placeholder="例如：补齐导入导出边界缺陷与单测覆盖，明早 7:30 前 3 路并发完成并自动合入">${esc(_nfWizardDraft.prompt || '')}</textarea>
+          <div class="preset-chips">
+            ${samplePrompts.map(sp => `<span class="preset-chip" onclick="setInputVal('nf-prompt', ${JSON.stringify(sp).replace(/"/g, '&quot;')})">${esc(sp.slice(0, 26))}…</span>`).join('')}
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field full">
+            <label>2. 目标本地 Git 仓库路径（自动扫描 package.json / Python 0-Token 硬门禁）</label>
+            <input id="nf-repo" value="${esc(_nfWizardDraft.repo_path || '')}" placeholder="例如 D:\\dev\\my-repo 或 C:\\Users\\...\\project" />
+            ${repoChipsHtml}
+          </div>
+          <div class="form-field full">
+            <label>3. 自定义项目 ID（可选，留空自动按仓库名与日期生成）</label>
+            <input id="nf-pid" value="${esc(_nfWizardDraft.project_id || '')}" placeholder="留空自动生成，例如 my-repo-1231" />
+          </div>
+        </div>
+
+        <div id="nf-err-box"></div>
+        <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;">
+          <button class="ghost" onclick="openWorkspaceModal('projects')">⚙ 切到高级项目表单</button>
+          <div class="btn-group">
+            <button onclick="closeConfigModal()">取消</button>
+            <button class="primary" id="btn-nf-gen" onclick="generateFactoryBlueprint(this)">✨ 生成 4 格工厂蓝图 →</button>
+          </div>
+        </div>
+      `);
+    }
+
+    async function generateFactoryBlueprint(btnEl = null) {
+      const prompt = ((document.getElementById('nf-prompt') || {}).value || '').trim();
+      const repo_path = ((document.getElementById('nf-repo') || {}).value || '').trim();
+      const project_id = ((document.getElementById('nf-pid') || {}).value || '').trim();
+      const errBox = document.getElementById('nf-err-box');
+      if (!prompt) {
+        if (errBox) errBox.innerHTML = '<div class="badge b-err">请先输入一句话任务目标</div>';
+        return;
+      }
+      _nfWizardDraft.prompt = prompt;
+      _nfWizardDraft.repo_path = repo_path;
+      _nfWizardDraft.project_id = project_id;
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        const bp = await api('/api/factory/blueprint', 'POST', { prompt, repo_path, project_id });
+        _nfWizardDraft.blueprint = bp;
+        renderFactoryBlueprintPreview(bp);
+      } catch (e) {
+        if (errBox) errBox.innerHTML = `<div class="badge b-err">生成蓝图失败：${esc(e.message)}</div>`;
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
+    function renderFactoryBlueprintPreview(bp) {
+      const roles = bp.roles || {};
+      const wf = Array.isArray(bp.workflow) ? bp.workflow : [];
+      const gates = Array.isArray(bp.gate_commands) ? bp.gate_commands : [];
+      const checks = Array.isArray(bp.checks_summary) ? bp.checks_summary : [];
+      const repoOk = Boolean(bp.repo_exists);
+
+      openDetailModal(`
+        <div class="modal-head">
+          <h3>🧭 4 格软件工厂蓝图预览 · 请确认后启动</h3>
+          <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
+        </div>
+
+        <div class="bp-quad-grid">
+          <div class="bp-quad">
+            <div class="bp-quad-head">
+              <span>🎯 1. 工厂目标 &amp; 剧本</span>
+              <span class="badge b-burst mono" style="font-size:10px;">🎭 ${esc(bp.playbook || 'feature')}</span>
+            </div>
+            <div class="form-field">
+              <label>工厂显示名称</label>
+              <input id="bp-name" value="${esc(bp.name || bp.project_id)}" />
+            </div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label>项目 ID</label>
+                <input id="bp-id" class="mono" value="${esc(bp.project_id || '')}" />
+              </div>
+              <div class="form-field">
+                <label>并发度 / 截止收口</label>
+                <div class="row" style="gap:5px;justify-content:flex-start;margin-top:3px;">
+                  <span class="badge b-cyan mono">⚡ ${Number(bp.max_parallel_batches || 1)} 路并发</span>
+                  <span class="badge b-chip mono">${bp.cutoff_time ? `⏰ ${esc(bp.cutoff_time)} 收口` : '∞ 收敛为止'}</span>
+                </div>
+              </div>
+            </div>
+            <div class="sub" style="color:#dbeafe;line-height:1.45;">“${esc(bp.goal || '')}”</div>
+            <div class="sub mono" style="color:${repoOk ? '#86efac' : '#f87171'};">${repoOk ? '✓ 本地仓库已核实' : '⚠ 请返回填写有效的本地仓库目录'} · ${esc(bp.repo_path || '(未填写)')}</div>
+          </div>
+
+          <div class="bp-quad">
+            <div class="bp-quad-head">
+              <span>🤖 2. 五岗位异构团队</span>
+              <span class="badge b-ok" style="font-size:10px;">严禁自审</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;font-size:11.5px;">
+              <div class="row-nowrap"><span class="sub">后端 Agent (BE)</span><span class="badge b-ok mono">${esc(roles.backend_worker || 'dsh')}</span></div>
+              <div class="row-nowrap"><span class="sub">异构审后端 (RB)</span><span class="badge b-burst mono">${esc(roles.backend_auditor || 'agy')}</span></div>
+              <div class="row-nowrap"><span class="sub">前端 Agent (FE)</span><span class="badge b-cyan mono">${esc(roles.frontend_worker || 'agy')}</span></div>
+              <div class="row-nowrap"><span class="sub">异构审前端 (RF)</span><span class="badge b-run mono">${esc(roles.frontend_auditor || 'codex')}</span></div>
+              <div class="row-nowrap"><span class="sub">备用接管 / 赛马 (FB)</span><span class="badge b-warn mono">${esc(roles.fallback_worker || 'codex')}</span></div>
+            </div>
+          </div>
+
+          <div class="bp-quad">
+            <div class="bp-quad-head">
+              <span>🔀 3. 5 阶段流水线 &amp; 主控跟踪</span>
+              <span class="badge b-wt" style="font-size:10px;">Worktree 隔离</span>
+            </div>
+            <div class="bp-flow-pills">
+              ${wf.map((s, idx) => {
+                const cls = s.id === 'needs_you' ? 'is-amber' : (s.id === 'merged' ? 'is-green' : '');
+                return `${idx > 0 ? '<span style="color:var(--muted);font-size:11px;">→</span>' : ''}<span class="bp-flow-step ${cls}">${esc(s.label)}</span>`;
+              }).join('')}
+            </div>
+            <div class="form-field" style="margin-top:4px;">
+              <label>专属主控跟踪 Agent（原生新会话 · 无第三方通知）</label>
+              <select id="bp-sup-agent">
+                <option value="antigravity" ${_nfWizardDraft.supAgent === 'antigravity' ? 'selected' : ''}>🎯 Antigravity 新会话（推荐）</option>
+                <option value="agy" ${_nfWizardDraft.supAgent === 'agy' ? 'selected' : ''}>⚡ AGY CLI 提示词接力</option>
+                <option value="codex" ${_nfWizardDraft.supAgent === 'codex' ? 'selected' : ''}>🧠 Codex CLI 提示词接力</option>
+                <option value="none" ${_nfWizardDraft.supAgent === 'none' ? 'selected' : ''}>🌙 仅后台轮转（不启主控会话）</option>
+              </select>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#cbd5e1;cursor:pointer;">
+              <input type="checkbox" id="bp-use-pstack" checked style="width:auto;" />
+              <span>启用 pstack 纪律内核 + 裁判 No-Slop 防敷衍审查</span>
+            </label>
+          </div>
+
+          <div class="bp-quad">
+            <div class="bp-quad-head">
+              <span>🛡 4. 0-Token 硬门禁清单</span>
+              <span class="badge b-chip mono" style="font-size:10px;">${gates.length} 条自动探测</span>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:5px;max-height:110px;overflow-y:auto;">
+              ${gates.map(g => `
+                <div class="mono" style="font-size:10.5px;padding:4px 7px;border-radius:6px;background:rgba(15,23,42,.85);border:1px solid rgba(148,163,184,.16);color:#cbd5e1;">
+                  <strong style="color:#86efac;">${esc(g.name)}</strong>: ${esc((g.command || []).join(' '))}
+                </div>`).join('')}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:2px;">
+              ${checks.map(c => `<div class="sub" style="font-size:10.5px;">• ${esc(c)}</div>`).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div id="bp-launch-result" style="display:none;"></div>
+        <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <button class="ghost" onclick="openNewFactoryWizard()">← 返回修改</button>
+          <div class="btn-group">
+            <button onclick="createFactoryFromBlueprint(false, this)" ${!repoOk ? 'disabled title="请先返回填写有效的本地仓库目录"' : ''}>💾 仅创建项目</button>
+            <button class="primary" onclick="createFactoryFromBlueprint(true, this)" ${!repoOk ? 'disabled title="请先返回填写有效的本地仓库目录"' : ''}>🚀 创建并启动工厂</button>
+          </div>
+        </div>
+      `);
+    }
+
+    async function createFactoryFromBlueprint(autoLaunch, btnEl = null) {
+      const bp = _nfWizardDraft.blueprint;
+      if (!bp) return;
+      const pid = ((document.getElementById('bp-id') || {}).value || bp.project_id || '').trim().toLowerCase();
+      const name = ((document.getElementById('bp-name') || {}).value || bp.name || pid).trim();
+      const supAgent = ((document.getElementById('bp-sup-agent') || {}).value || 'antigravity').trim();
+      const usePstackEl = document.getElementById('bp-use-pstack');
+      const usePstack = usePstackEl ? Boolean(usePstackEl.checked) : true;
+      _nfWizardDraft.supAgent = supAgent;
+
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        await api('/api/projects', 'POST', {
+          id: pid,
+          name,
+          repo_path: bp.repo_path,
+          preset: bp.preset || 'generic_git',
+          gate_commands: bp.gate_commands || [],
+          mode: 'role_heterogeneous',
+          strict_heterogeneous: true,
+          cutoff_time: bp.cutoff_time || '',
+          max_parallel_batches: Number(bp.max_parallel_batches || 1),
+          pstack_discipline: usePstack,
+          default_playbook: bp.playbook || 'auto',
+          initial_goal: bp.goal || '',
+        });
+        const roles = bp.roles || {};
+        await api(`/api/projects/${pid}/routing`, 'POST', {
+          mode: 'role_heterogeneous',
+          strict_heterogeneous: true,
+          cutoff_time: bp.cutoff_time || '',
+          max_parallel_batches: Number(bp.max_parallel_batches || 1),
+          roles: {
+            backend_worker: { harness: roles.backend_worker || 'dsh', model: '', effort: '' },
+            frontend_worker: { harness: roles.frontend_worker || 'agy', model: '', effort: '' },
+            fallback_worker: { harness: roles.fallback_worker || 'codex', model: '', effort: '' },
+            backend_auditor: { harness: roles.backend_auditor || 'agy', model: '', effort: '' },
+            frontend_auditor: { harness: roles.frontend_auditor || 'codex', model: '', effort: '' },
+          },
+        });
+
+        selectedProjectId = pid;
+        try { localStorage.setItem('mho_selected_project', pid); } catch {}
+        workspaceViewMode = 'cockpit';
+        try { localStorage.setItem('mho_ws_view', 'cockpit'); } catch {}
+        applyWorkspaceViewDom();
+
+        if (!autoLaunch) {
+          toast(`工厂 ${name} (${pid}) 已创建，已进入驾驶舱`, 'ok');
+          closeConfigModal();
+          await refresh(true);
+          return;
+        }
+
+        const hasBridge = Boolean(window.__mhoBridge);
+        let launchRes = null;
+        if (hasBridge) {
+          launchRes = await api('/api/plugin/launch-supervisor', 'POST', {
+            project_id: pid,
+            supervisor_agent: supAgent,
+            model: _nfWizardDraft.supModel || 'flash',
+            start_orchestrator: true,
+            run_preflight: true,
+            extra_instructions: bp.goal || '',
+            use_pstack: usePstack,
+          });
+        } else {
+          const bindRes = await api(`/api/projects/${pid}/supervisor`, 'POST', {
+            supervisor_agent: supAgent,
+            supervisor_model: _nfWizardDraft.supModel || 'flash',
+            supervisor_session_id: '',
+            extra_instructions: bp.goal || '',
+            use_pstack: usePstack,
+          });
+          const startRes = await api(`/api/projects/${pid}/start`, 'POST', {
+            run_preflight: true,
+            supervisor_agent: supAgent,
+            supervisor_model: _nfWizardDraft.supModel || 'flash',
+            extra_instructions: bp.goal || '',
+            use_pstack: usePstack,
+          });
+          launchRes = { ...bindRes, started: Boolean(startRes.started), spawned: false };
+        }
+        await refresh(true);
+        if (launchRes && (launchRes.spawned || supAgent === 'none')) {
+          toast(`工厂 ${name} 已启动${launchRes.spawned ? '并自动拉起专属主控会话' : ''}`, 'ok');
+          closeConfigModal();
+          return;
+        }
+        const resBox = document.getElementById('bp-launch-result');
+        if (resBox && launchRes) {
+          window.__lastSupervisorPrompt = launchRes.prompt || '';
+          resBox.style.display = 'block';
+          resBox.className = 'key-box';
+          resBox.innerHTML = `
+            <div class="row-nowrap"><strong style="color:#86efac;">✅ 工厂 ${esc(name)} 已创建并启动！</strong><span class="badge b-cyan mono">${esc(supAgent)}</span></div>
+            <textarea readonly style="min-height:96px;background:#040814;border:1px solid rgba(56,189,248,.3);border-radius:8px;color:#dbeafe;padding:8px;font-family:'Cascadia Mono',Consolas,monospace;font-size:11px;">${esc(launchRes.prompt || '')}</textarea>
+            <div class="row" style="justify-content:flex-end;gap:8px;">
+              <button class="primary" onclick="copyText(window.__lastSupervisorPrompt,'主控跟踪提示词')">📋 复制主控新会话提示词</button>
+              <button onclick="closeConfigModal()">进入驾驶舱</button>
+            </div>`;
+        }
+        toast(`工厂 ${name} 已启动`, 'ok');
+      } catch (e) {
+        toast('创建/启动工厂失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
 
     function openGlobalLaunchModal() {
       const projs = (latestOverview && latestOverview.projects) || [];
@@ -1496,6 +2331,7 @@
           archivedProjectExpanded[selectedProjectId] = true;
         }
         updateGlobalProjectSelector(projs);
+        renderCockpitBreadcrumb();
         updatePrimarySwitcher();
         renderGuardrailStrip();
         renderMissionRibbon();
@@ -1538,7 +2374,7 @@
     function updateDocumentTitle(projects) {
       const list = Array.isArray(projects) ? projects : [];
       const running = list.filter(p => (p.state || {}).status === 'running' || p.loop_alive);
-      const blocked = list.filter(p => (p.state || {}).status === 'human_blocked');
+      const blocked = list.filter(p => (p.state || {}).status === 'human_blocked' || Number((p.kpis || {}).needs_you_count || 0) > 0);
       if (running.length > 0) {
         const lanesCnt = running.reduce((acc, p) => acc + Math.max(1, (p.active_lanes || []).length), 0);
         const first = running[0];
@@ -1546,11 +2382,11 @@
         const pct = b.enabled ? `${b.pct}%` : `${((first.state || {}).last_verdict || {}).progress_pct || 0}%`;
         document.title = `[⚡ ${lanesCnt}路 · ${pct}] Multi-Harness Orchestrator`;
       } else if (blocked.length > 0) {
-        document.title = `[⚠️ 需介入] Multi-Harness Orchestrator`;
+        document.title = `[🟠 需介入] Multi-Harness Orchestrator`;
       } else if (list.length > 0 && list.every(p => (p.state || {}).status === 'done')) {
         document.title = `[✅ 已完成] Multi-Harness Orchestrator`;
       } else {
-        document.title = 'Multi-Harness Orchestrator v1.8.0';
+        document.title = 'Multi-Harness Orchestrator v1.9.0';
       }
     }
 
@@ -3753,7 +4589,7 @@
             </div>
             <div class="form-field full">
               <label>Base URL（官方 API 留空；中转站填 https://.../v1）</label>
-              <input id="cfg-dsh-baseurl" value="${esc(c.base_url || '')}" placeholder="https://aitokey.top/v1" />
+              <input id="cfg-dsh-baseurl" value="${esc(c.base_url || '')}" placeholder="https://api.example.com/v1" />
             </div>
             <div class="form-field">
               <label>API Key 环境变量名（不写明文进 YAML）</label>
@@ -5247,7 +6083,7 @@
     }
 
     function scheduleFlowFrame(forceNow = false) {
-      if (document.hidden || flowViewMode !== 'topo') {
+      if (document.hidden || flowViewMode !== 'topo' || workspaceViewMode === 'factory') {
         if (flowRafId) {
           cancelAnimationFrame(flowRafId);
           flowRafId = 0;
@@ -5262,7 +6098,7 @@
 
     function animateFlow(nowMs) {
       flowRafId = 0;
-      if (document.hidden || flowViewMode !== 'topo') return;
+      if (document.hidden || flowViewMode !== 'topo' || workspaceViewMode === 'factory') return;
 
       const fs = getFlowState();
       const needsContinuous = Boolean(fs.isRunning || demoMode || portRipples.length > 0);
@@ -5937,14 +6773,110 @@
       return '';
     }
 
+    function switchBatchViewMode(pid, mode) {
+      batchViewMode[pid] = mode === 'kanban' ? 'kanban' : 'list';
+      renderProjects((latestOverview && latestOverview.projects) || [], true);
+    }
+
+    function renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet) {
+      const laneByBid = new Map();
+      for (const ln of (liveLanes || [])) {
+        const base = String(ln.batch_id || '').split('#')[0];
+        if (base && !laneByBid.has(base)) laneByBid.set(base, ln);
+      }
+      const cols = { pending: [], building: [], proving: [], needs_you: [], merged: [] };
+      for (const b of allItems) {
+        const ln = laneByBid.get(b.id);
+        if (b.status === 'done') {
+          cols.merged.push({ b, ln });
+        } else if (b.status === 'blocked') {
+          cols.needs_you.push({ b, ln });
+        } else if (ln) {
+          const ep = getLaneEffectivePhase(ln);
+          if (ep === 'gate_out' || ep === 'auditor' || ep === 'loop') cols.proving.push({ b, ln });
+          else cols.building.push({ b, ln });
+        } else if (b.status === 'running' && st && st.status === 'running') {
+          cols.building.push({ b, ln: null });
+        } else {
+          cols.pending.push({ b, ln: null });
+        }
+      }
+      const renderCard = ({ b, ln }, colKey) => {
+        const roleTag = b.role === 'frontend'
+          ? '<span class="badge b-cyan" style="padding:0 5px;font-size:9.5px;">前端</span>'
+          : '<span class="badge b-ok" style="padding:0 5px;font-size:9.5px;">后端</span>';
+        const ep = ln ? getLaneEffectivePhase(ln) : '';
+        const cardCls = colKey === 'needs_you' ? 'is-blocked' : ((colKey === 'building' || colKey === 'proving') ? 'is-live' : (colKey === 'merged' ? 'is-done' : ''));
+        const pendingDeps = (b.depends_on || []).filter(d => !doneSet.has(d));
+        let footHtml = '';
+        if (colKey === 'needs_you') {
+          footHtml = `
+            ${b.last_error ? `<div class="sub" style="color:#fca5a5;font-size:10px;line-height:1.35;">${esc(String(b.last_error).slice(0, 88))}</div>` : ''}
+            <div class="kb-actions">
+              <button class="primary" onclick="resolveNeedsYouItem('${esc(pid)}','arena','${esc(b.id)}',true,this)">🏟 赛马</button>
+              <button class="ghost" onclick="resolveNeedsYouItem('${esc(pid)}','retry','${esc(b.id)}',false,this)">↻ 重试</button>
+              <button class="ghost" style="color:#86efac;" onclick="resolveNeedsYouItem('${esc(pid)}','skip_done','${esc(b.id)}',false,this)">✓ 放行</button>
+            </div>`;
+        } else if (colKey === 'building' || colKey === 'proving') {
+          footHtml = `
+            <div class="row-nowrap mono" style="font-size:10px;color:#7dd3fc;">
+              <span>${esc(lanePhaseShortZh(ep))}${ln && ln.harness ? ' · ' + esc(ln.harness) : ''}${ln && Number(ln.live_step || 0) > 0 ? ' · S' + Number(ln.live_step) : ''}</span>
+              <button class="n-cfg-btn" style="padding:1px 5px;font-size:9.5px;" onclick="openLaneFullLog('${esc(pid)}','${esc(b.id)}')">日志↗</button>
+            </div>`;
+        } else if (colKey === 'merged') {
+          footHtml = `<div class="mono" style="font-size:10px;color:#4ade80;">✓ ${esc(b.last_commit || '已合入')}</div>`;
+        } else {
+          footHtml = `<div class="row-nowrap mono" style="font-size:10px;color:var(--muted);"><span>${pendingDeps.length ? '等 ' + esc(pendingDeps.join(',')) : esc(b.route_tag || '-')}</span>${b.playbook && b.playbook !== 'auto' ? `<span>🎭 ${esc(b.playbook)}</span>` : ''}</div>`;
+        }
+        return `
+          <div class="kb-card ${cardCls}">
+            <div class="row-nowrap">
+              <div class="row" style="gap:4px;">
+                <span class="mono" style="font-weight:700;color:#e2e8f0;">${esc(b.id)}</span>
+                ${roleTag}
+              </div>
+              ${Number(b.consecutive_failures || 0) > 0 && colKey !== 'merged' ? `<span class="badge b-warn mono" style="padding:0 4px;font-size:9.5px;">⚠${Number(b.consecutive_failures)}</span>` : ''}
+            </div>
+            <div class="kb-card-title" title="${esc(b.title)}">${esc(b.title)}</div>
+            ${footHtml}
+          </div>`;
+      };
+
+      const colDefs = [
+        { key: 'pending', title: '待办 Pending', cls: '' },
+        { key: 'building', title: '沙箱执行 Building', cls: '' },
+        { key: 'proving', title: '门禁验收 Proving', cls: '' },
+        { key: 'needs_you', title: '🟠 需你介入 Needs you', cls: 'is-needs-you' },
+        { key: 'merged', title: '✓ 已合入 Merged', cls: 'is-merged' },
+      ];
+      return `
+        <div class="kanban-board">
+          ${colDefs.map(c => {
+            const list = cols[c.key] || [];
+            const extraHead = (c.key === 'needs_you' && list.length > 0)
+              ? `<button class="warn-soft" style="padding:1px 6px;font-size:9.5px;border-radius:5px;" onclick="resolveNeedsYouItem('${esc(pid)}','retry_all','',true,this)">↻ 全部重试</button>`
+              : `<span class="badge b-chip mono" style="padding:0 5px;font-size:10px;">${list.length}</span>`;
+            return `
+              <div class="kb-col ${c.cls}">
+                <div class="kb-col-head"><span>${c.title}</span>${extraHead}</div>
+                <div class="kb-list">
+                  ${list.length ? list.map(item => renderCard(item, c.key)).join('') : '<div class="sub" style="padding:10px 2px;text-align:center;opacity:.65;">空</div>'}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }
+
     function renderBatchQueuePanel(pid, batches, st, activeLanes = []) {
       if (!batches || !batches.enabled) {
         return '';
       }
+      const viewMode = batchViewMode[pid] || 'list';
       const selStatus = batchModuleFilter[pid] || 'all';
       const allItems = batches.items || [];
       const doneSet = new Set(allItems.filter(x => x.status === 'done').map(x => x.id));
       const liveLanes = Array.isArray(activeLanes) ? activeLanes : [];
+      const blockedCnt = allItems.filter(x => x.status === 'blocked').length;
       const runningIds = liveLanes.length > 0
         ? Array.from(new Set(liveLanes.map(ln => String(ln.batch_id || '').split('#')[0]).filter(Boolean)))
         : (st && st.status === 'running'
@@ -6008,8 +6940,12 @@
           ? `<span class="badge b-ok mono" style="padding:1px 6px;font-size:10px;">✓ ${esc(b.last_commit || '已合并')}</span>`
           : isLive
             ? `<span class="badge b-run" style="padding:1px 7px;font-size:10.5px;"><span class="pulse-dot" style="width:6px;height:6px;"></span>${arenaLiveSet.has(b.id) ? '🏟 双引擎赛马中' : '执行中'}</span>`
-            : `<button class="n-cfg-btn" ${projectRunning ? 'disabled title="项目自动轮转中，请暂停后再手动发起赛马"' : 'title="启动双引擎 Arena 并行赛马攻坚此子批"'} onclick="event.stopPropagation(); triggerArenaBatch('${esc(pid)}','${esc(b.id)}','${esc(b.title)}')">🏟 赛马</button>
-               <button class="n-cfg-btn" ${projectRunning ? 'disabled title="项目自动轮转中，请暂停后再手动单跑子批"' : 'title="单独执行此子批"'} onclick="event.stopPropagation(); openConfirmModal('执行子批 ${esc(b.id)}','立即按路径白名单与异构审查运行子批 ${esc(b.id)} (${esc(b.title)})？', () => act('/api/projects/${esc(pid)}/run-once','POST',{batch_id:'${esc(b.id)}'},'子批 ${esc(b.id)} 执行完成'))">跑此批</button>`;
+            : b.status === 'blocked'
+              ? `<button class="n-cfg-btn" onclick="event.stopPropagation(); resolveNeedsYouItem('${esc(pid)}','arena','${esc(b.id)}',true,this)">🏟 赛马</button>
+                 <button class="n-cfg-btn" onclick="event.stopPropagation(); resolveNeedsYouItem('${esc(pid)}','retry','${esc(b.id)}',false,this)">↻ 重试</button>
+                 <button class="n-cfg-btn" style="color:#86efac;" onclick="event.stopPropagation(); resolveNeedsYouItem('${esc(pid)}','skip_done','${esc(b.id)}',false,this)">✓ 放行</button>`
+              : `<button class="n-cfg-btn" ${projectRunning ? 'disabled title="项目自动轮转中，请暂停后再手动发起赛马"' : 'title="启动双引擎 Arena 并行赛马攻坚此子批"'} onclick="event.stopPropagation(); triggerArenaBatch('${esc(pid)}','${esc(b.id)}','${esc(b.title)}')">🏟 赛马</button>
+                 <button class="n-cfg-btn" ${projectRunning ? 'disabled title="项目自动轮转中，请暂停后再手动单跑子批"' : 'title="单独执行此子批"'} onclick="event.stopPropagation(); openConfirmModal('执行子批 ${esc(b.id)}','立即按路径白名单与异构审查运行子批 ${esc(b.id)} (${esc(b.title)})？', () => act('/api/projects/${esc(pid)}/run-once','POST',{batch_id:'${esc(b.id)}'},'子批 ${esc(b.id)} 执行完成'))">跑此批</button>`;
 
         const detailHtml = isExpanded ? `
           <div class="batch-row-detail">
@@ -6047,38 +6983,52 @@
       }).join('');
 
       const activePct = runningIds.length && batches.total > 0 ? Math.min(100 - batches.pct, Math.round((runningIds.length / batches.total) * 100)) : 0;
-          const dag = batches.dag_diagnostics || {};
-          const hotspots = Array.isArray(dag.hotspot_paths) ? dag.hotspot_paths : [];
-          const critIds = Array.isArray(dag.critical_path_ids) ? dag.critical_path_ids : [];
-          const disjointWarns = Array.isArray(dag.disjoint_dep_warnings) ? dag.disjoint_dep_warnings : [];
-          const dagTipParts = [];
-          if (critIds.length) dagTipParts.push(`关键路径 (${dag.critical_path_len || critIds.length} 步): ${critIds.join(' → ')}`);
-          if (hotspots.length) dagTipParts.push(`路径串行热点: ${hotspots.map(h => `${h.path}(${h.count}批)`).join(', ')}`);
-          if (disjointWarns.length) dagTipParts.push(`可拆零冲突依赖屏障: ${disjointWarns.map(w => `${w.batch} 等 ${w.depends_on}`).join(', ')}`);
-          const dagBadgeHtml = (dag.max_theoretical_parallelism || dag.critical_path_len)
-            ? `<div class="row" style="gap:5px;">
-                 <span class="badge ${(hotspots.some(h => h.is_broad_glob) || disjointWarns.length) ? 'b-warn' : 'b-cyan'} mono" style="font-size:10px;padding:1px 7px;" title="${esc(dagTipParts.join(' | ') || '子批 DAG 并发度分析')}">⚡ 峰值 ${dag.max_theoretical_parallelism || 1} 路 · 关键链 ${dag.critical_path_len || 1} 步${hotspots.length ? ` · 热点 ${hotspots.length}` : ''}</span>
-                 ${disjointWarns.length ? `<button class="warn-soft" style="padding:1px 7px;font-size:10px;border-radius:999px;" onclick="optimizeProjectDag('${esc(pid)}', false)" title="${esc(disjointWarns.map(w => `${w.batch} 等 ${w.depends_on}`).join(' / '))}">⚡ 一键拆屏障 (${disjointWarns.length})</button>` : ''}
-               </div>`
-            : '';
-          return `
+      const dag = batches.dag_diagnostics || {};
+      const hotspots = Array.isArray(dag.hotspot_paths) ? dag.hotspot_paths : [];
+      const critIds = Array.isArray(dag.critical_path_ids) ? dag.critical_path_ids : [];
+      const disjointWarns = Array.isArray(dag.disjoint_dep_warnings) ? dag.disjoint_dep_warnings : [];
+      const dagTipParts = [];
+      if (critIds.length) dagTipParts.push(`关键路径 (${dag.critical_path_len || critIds.length} 步): ${critIds.join(' → ')}`);
+      if (hotspots.length) dagTipParts.push(`路径串行热点: ${hotspots.map(h => `${h.path}(${h.count}批)`).join(', ')}`);
+      if (disjointWarns.length) dagTipParts.push(`可拆零冲突依赖屏障: ${disjointWarns.map(w => `${w.batch} 等 ${w.depends_on}`).join(', ')}`);
+      const dagBadgeHtml = (dag.max_theoretical_parallelism || dag.critical_path_len)
+        ? `<div class="row" style="gap:5px;">
+             <span class="badge ${(hotspots.some(h => h.is_broad_glob) || disjointWarns.length) ? 'b-warn' : 'b-cyan'} mono" style="font-size:10px;padding:1px 7px;" title="${esc(dagTipParts.join(' | ') || '子批 DAG 并发度分析')}">⚡ 峰值 ${dag.max_theoretical_parallelism || 1} 路 · 关键链 ${dag.critical_path_len || 1} 步${hotspots.length ? ` · 热点 ${hotspots.length}` : ''}</span>
+             ${disjointWarns.length ? `<button class="warn-soft" style="padding:1px 7px;font-size:10px;border-radius:999px;" onclick="optimizeProjectDag('${esc(pid)}', false)" title="${esc(disjointWarns.map(w => `${w.batch} 等 ${w.depends_on}`).join(' / '))}">⚡ 一键拆屏障 (${disjointWarns.length})</button>` : ''}
+           </div>`
+        : '';
+      return `
         <div class="batch-panel">
           <div class="batch-head" style="gap:6px;flex-wrap:wrap;">
             <div class="batch-head-left">
               <strong style="font-size:13px;">🗂 有序子批队列</strong>
               <span class="badge b-chip mono">${batches.done}/${batches.total} · ${batches.pct}%</span>
+              ${blockedCnt > 0 ? `<span class="badge b-warn clickable mono" onclick="openNeedsYouModal('${esc(pid)}')">🟠 ${blockedCnt} 项需介入</span>` : ''}
             </div>
-            <button class="ghost" onclick="openBatchEditorModal('${esc(pid)}')">编辑队列</button>
+            <div class="row" style="gap:6px;">
+              <div class="seg-switch" title="在紧凑列表与 5 列流水线看板视图间切换">
+                <button class="seg-btn ${viewMode === 'list' ? 'active-dsh' : ''}" onclick="switchBatchViewMode('${esc(pid)}','list')">📋 列表</button>
+                <button class="seg-btn ${viewMode === 'kanban' ? 'active-zcode' : ''}" onclick="switchBatchViewMode('${esc(pid)}','kanban')">🗂 看板</button>
+              </div>
+              <button class="ghost" onclick="openBatchEditorModal('${esc(pid)}')">编辑队列</button>
+            </div>
           </div>
-          <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap;">
-            ${filterSwitchHtml}
-            ${dagBadgeHtml}
-          </div>
+          ${viewMode === 'list' ? `
+            <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap;">
+              ${filterSwitchHtml}
+              ${dagBadgeHtml}
+            </div>` : `
+            <div class="row" style="justify-content:space-between;gap:6px;flex-wrap:wrap;">
+              <span class="sub">5 列实时流水线：Pending → Building → Proving → Needs you → Merged</span>
+              ${dagBadgeHtml}
+            </div>`}
           <div class="cl-bar-track" style="height:4px;">
             <div class="cl-bar-done" style="width:${batches.pct}%;"></div>
             ${activePct ? `<div class="cl-bar-active" style="width:${activePct}%;"></div>` : ''}
           </div>
-          <div class="batch-list">${rowsHtml || '<div class="sub" style="padding:10px 4px;">当前筛选下暂无子批</div>'}</div>
+          ${viewMode === 'kanban'
+            ? renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet)
+            : `<div class="batch-list">${rowsHtml || '<div class="sub" style="padding:10px 4px;">当前筛选下暂无子批</div>'}</div>`}
         </div>`;
     }
 
@@ -6237,6 +7187,30 @@
       renderProjects((latestOverview && latestOverview.projects) || [], true);
     }
 
+    function renderMicroTerminalLine(line) {
+      const s = String(line || '').trim();
+      if (!s) return '';
+      let cls = 'mt-ln';
+      if (s.startsWith('$ ')) cls += ' mt-cmd';
+      else if (s.startsWith('[Step ')) cls += ' mt-step';
+      else if (s.startsWith('[edit]')) cls += ' mt-edit';
+      else if (s.startsWith('[exit 0]')) cls += ' mt-ok';
+      else if (/^\[exit\s+[1-9]/i.test(s) || /(error|failed|exception)/i.test(s)) cls += ' mt-err';
+      else if (s.startsWith('» ')) cls += ' mt-msg';
+      return `<div class="${cls}" title="${esc(s)}">${esc(s)}</div>`;
+    }
+
+    async function openLaneFullLog(pid, batchId = '') {
+      activityTabs[pid] = 'logs';
+      logKinds[pid] = 'worker';
+      logBatchFilter[pid] = batchId || '';
+      logFollowTail[pid] = true;
+      await loadLog(pid).catch(() => { openLogs[pid] = '(暂无日志)'; });
+      renderProjects((latestOverview && latestOverview.projects) || [], true);
+      const panel = document.getElementById('log-panel-' + pid);
+      if (panel && panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
     function computeProjectsSig(projects) {
       const wtOn = Boolean(latestOverview && latestOverview.guardrails && latestOverview.guardrails.worktree_isolation);
       return JSON.stringify({
@@ -6249,6 +7223,7 @@
         roadmapGroupOpen,
         roadmapItemExpanded,
         activityTabs,
+        batchViewMode,
         batchRowExpanded,
         archivedProjectExpanded,
         historyRunsExpanded,
@@ -6266,6 +7241,7 @@
           nwr: p.next_worker_reason,
           na: p.next_auditor_preview,
           la: p.live_activity,
+          lanes: (p.active_lanes || []).map(ln => [ln.batch_id, ln.round_num, ln.phase, ln.harness, ln.live_step, ln.live_last_action, ln.live_tail, ln.live_modified_count]),
           m: p.metrics ? { passed: p.metrics.hard_gates_passed, sum: p.metrics.summary, git: p.metrics.git, disk: p.metrics.disk_free_gb } : null,
           runs: (p.recent_runs || []).slice(0, 8).map(r => [r.round_id, r.head_after, r.verdict && r.verdict.verdict, r.verdict && r.verdict.progress_pct, r.worktree_merged, r.duration_seconds, r.worker_usage, r.auditor_usage, r.batch_id, r.role]),
           batches: p.batches,
@@ -6501,37 +7477,51 @@
 
             ${st.blocking_reason ? `<div class="badge b-err" style="border-radius:8px;padding:6px 10px;white-space:normal;">阻塞原因：${esc(st.blocking_reason)}</div>` : ''}
 
-            <!-- Row 2 (一行两列): 左「多 Worktree 并发沙箱」 | 右「独立裁判验收 + 人工纠偏」 -->
+            <!-- Row 2 (一行两列): 左「并发沙箱微视窗 Mini Computers」 | 右「独立裁判验收 + 人工纠偏」 -->
             <div class="exec-audit-row ${(activeLanes.length === 0 && st.status !== 'running') ? 'is-single' : ''}">
               ${activeLanes.length > 0 ? `
                 <div class="lanes-board">
                   <div class="lanes-board-head">
                     <div class="row" style="gap:6px;">
                       <span class="pulse-dot" style="background:#38bdf8;"></span>
-                      <strong style="color:#e2e8f0;">⚡ 多 Worktree 并发沙箱（${activeLanes.length}/${Number(cfg.max_parallel_batches || 1)} 路）</strong>
+                      <strong style="color:#e2e8f0;">💻 并发沙箱微视窗 · Mini Computers（${activeLanes.length}/${Number(cfg.max_parallel_batches || 1)} 路）</strong>
                     </div>
-                    <span class="badge b-wt mono" style="padding:1px 7px;font-size:10px;">主分支安全锁定</span>
+                    <span class="badge b-wt mono" style="padding:1px 7px;font-size:10px;">Worktree 隔离 · 主分支锁定</span>
                   </div>
-                  <div class="lanes-grid">
+                  <div class="mini-computers-grid">
                     ${activeLanes.map(ln => {
                       const ep = getLaneEffectivePhase(ln);
                       const cCls = ep === 'auditor' ? 'is-auditor' : (ep === 'loop' ? 'is-merging' : '');
                       const pCls = ep === 'auditor' ? 'b-burst' : (ep === 'loop' ? 'b-ok' : 'b-run');
                       const lSince = ln.started_at ? ` data-live-since="${esc(ln.started_at)}"` : '';
+                      const tailLines = Array.isArray(ln.live_tail) && ln.live_tail.length
+                        ? ln.live_tail
+                        : (ln.live_last_action ? [`▸ ${ln.live_last_action}`] : ['等待引擎实时输出流…']);
+                      const modCnt = Number(ln.live_modified_count || 0);
+                      const modTip = (ln.live_modified_files || []).join(', ');
                       return `
-                        <div class="lane-card ${cCls}">
-                          <div class="lane-card-top mono">
-                            <div class="row" style="gap:5px;">
-                              <span class="badge b-cyan" style="padding:0 6px;font-size:10.5px;font-weight:700;">${esc(ln.batch_id)}</span>
+                        <div class="mini-term ${cCls}">
+                          <div class="mini-term-bar mono">
+                            <div class="row" style="gap:5px;min-width:0;">
+                              <span class="mini-term-dots"><span style="background:#ef4444;"></span><span style="background:#f59e0b;"></span><span style="background:#22c55e;"></span></span>
+                              <span class="badge b-cyan" style="padding:0 5px;font-size:10px;font-weight:700;">${esc(ln.batch_id)}</span>
                               <span style="color:#94a3b8;">#${ln.round_num}</span>
-                              <span class="badge ${pCls}" style="padding:0 6px;font-size:10px;"><span class="pulse-dot" style="width:5px;height:5px;"></span>${esc(lanePhaseShortZh(ep))}</span>
                               ${ln.harness ? `<span class="badge b-chip" style="padding:0 5px;font-size:10px;">${esc(ln.harness)}</span>` : ''}
                               ${Number(ln.live_step || 0) > 0 ? `<span class="badge b-wt" style="padding:0 5px;font-size:10px;">Step ${Number(ln.live_step)}</span>` : ''}
                             </div>
-                            <span style="color:#7dd3fc;font-weight:600;flex-shrink:0;"${lSince}>${esc(fmtElapsed(ln.started_at) || '0s')}</span>
+                            <span style="color:#7dd3fc;font-weight:700;flex-shrink:0;"${lSince}>${esc(fmtElapsed(ln.started_at) || '0s')}</span>
                           </div>
-                          <div class="lane-card-title" title="${esc(ln.title || '')}">${esc(ln.title || '执行有界子批切片中…')}</div>
-                          ${ln.live_last_action ? `<div class="sub mono" style="margin-top:3px;color:#93c5fd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(ln.live_last_action)}">▸ ${esc(ln.live_last_action)}</div>` : ''}
+                          <div class="mini-term-sub">
+                            <span class="mini-term-sub-title" title="${esc(ln.title || '')}">${esc(ln.title || '执行有界子批切片中…')}</span>
+                            <span class="badge ${pCls}" style="padding:0 6px;font-size:9.5px;flex-shrink:0;"><span class="pulse-dot" style="width:5px;height:5px;"></span>${esc(lanePhaseShortZh(ep))}</span>
+                          </div>
+                          <div class="mini-term-screen">
+                            ${tailLines.map(renderMicroTerminalLine).join('')}
+                          </div>
+                          <div class="mini-term-foot mono">
+                            <span title="${esc(modTip || '当前沙箱暂未产生未提交改动')}">✎ 改动 ${modCnt} 文件</span>
+                            <button class="n-cfg-btn" style="padding:1px 7px;font-size:10px;" onclick="openLaneFullLog('${esc(cfg.id)}','${esc(ln.batch_id)}')">放大日志 ↗</button>
+                          </div>
                         </div>`;
                     }).join('')}
                   </div>
@@ -6540,22 +7530,34 @@
                 const mods = (la.modified_files || []).length;
                 const tools = (la.recent_tools || []).slice(-4).join(' → ');
                 const stepInfo = la.step ? `Step ${la.step}` : (phase === 'auditor' ? '只读裁决中' : '执行中');
-                const actInfo = la.last_action ? `当前动作: ${la.last_action}` : (tools ? `最近工具: ${tools}` : '');
+                const tailLines = Array.isArray(la.recent_lines) && la.recent_lines.length
+                  ? la.recent_lines
+                  : [la.last_action ? `▸ ${la.last_action}` : (tools ? `▸ ${tools}` : '等待实时工具流…')];
                 return `
                   <div class="lanes-board">
                     <div class="lanes-board-head">
                       <div class="row" style="gap:6px;">
                         <span class="pulse-dot" style="background:#34d399;"></span>
-                        <strong style="color:#e2e8f0;">⚡ Worktree 隔离执行中</strong>
+                        <strong style="color:#e2e8f0;">💻 Worktree 沙箱微视窗</strong>
                       </div>
                       <span class="badge b-wt mono" style="padding:1px 7px;font-size:10px;">主分支安全锁定</span>
                     </div>
-                    <div class="lane-card">
-                      <div class="lane-card-top mono">
-                        <span>${esc(stepInfo)}${mods ? ` · 已改动 ${mods} 文件` : ''}</span>
-                        <span style="color:#7dd3fc;font-weight:600;"${sinceAttr}>${esc(elap || '0s')}</span>
+                    <div class="mini-term ${phase === 'auditor' ? 'is-auditor' : ''}">
+                      <div class="mini-term-bar mono">
+                        <div class="row" style="gap:5px;">
+                          <span class="mini-term-dots"><span style="background:#ef4444;"></span><span style="background:#f59e0b;"></span><span style="background:#22c55e;"></span></span>
+                          <span class="badge b-chip" style="padding:0 5px;font-size:10px;">${esc(st.active_harness || cfg.primary_worker)}</span>
+                          <span class="badge b-wt" style="padding:0 5px;font-size:10px;">${esc(stepInfo)}</span>
+                        </div>
+                        <span style="color:#7dd3fc;font-weight:700;"${sinceAttr}>${esc(elap || '0s')}</span>
                       </div>
-                      <div class="lane-card-title">${esc(actInfo || '本轮收尾经硬门禁与裁判验收后更新进度')}</div>
+                      <div class="mini-term-screen">
+                        ${tailLines.map(renderMicroTerminalLine).join('')}
+                      </div>
+                      <div class="mini-term-foot mono">
+                        <span>✎ 改动 ${mods} 文件</span>
+                        <button class="n-cfg-btn" style="padding:1px 7px;font-size:10px;" onclick="openLaneFullLog('${esc(cfg.id)}','')">放大日志 ↗</button>
+                      </div>
                     </div>
                   </div>`;
               })() : '')}
@@ -6772,7 +7774,8 @@
               已接入的 ${allProjs.length} 个历史项目均已达到 100% 完成并只读归档，不再支持重复启动任务。如需开始新一轮编排任务并开启专属主控跟踪会话，请先新增目标项目配置。
             </div>
             <div class="btn-group" style="margin-top:6px;">
-              <button class="primary" onclick="openWorkspaceModal('projects')">+ 接入新项目 / 新建任务</button>
+              <button class="primary" onclick="openNewFactoryWizard()">✨ 一句话新建工厂</button>
+              <button class="ghost" onclick="openWorkspaceModal('projects')">⚙ 高级项目配置</button>
               <button onclick="closeConfigModal()">关闭</button>
             </div>
           </div>
@@ -7136,21 +8139,29 @@
         latestOverview = data;
         if (typeof data.rev === 'number') lastOverviewRev = data.rev;
         document.getElementById('last-sync').textContent = '已同步 ' + fmtClock(data.timestamp);
+        applyWorkspaceViewDom();
         updateGlobalProjectSelector(data.projects || []);
+        updateNeedsYouPill();
+        renderFactoryKpiStrip();
+        renderCockpitBreadcrumb();
         updateDocumentTitle(data.projects || []);
         updatePrimarySwitcher();
         renderGuardrailStrip();
         renderMissionRibbon();
-        syncResponsiveStage();
-        renderTopologyNodes(force);
-        updateFlowBadge();
-        scheduleFlowFrame(force);
+        if (workspaceViewMode === 'factory') {
+          renderFactoryMap();
+        } else {
+          syncResponsiveStage();
+          renderTopologyNodes(force);
+          updateFlowBadge();
+          scheduleFlowFrame(force);
+        }
         for (const pid of Object.keys(openLogs)) {
           await loadLog(pid).catch(() => null);
           updateLogContentInPlace(pid);
         }
         const active = document.activeElement;
-        if (!(active && active.tagName === 'INPUT' && active.id && (active.id.startsWith('steer-') || active.id.startsWith('log-filter-')))) {
+        if (workspaceViewMode !== 'factory' && !(active && active.tagName === 'INPUT' && active.id && (active.id.startsWith('steer-') || active.id.startsWith('log-filter-')))) {
           renderProjects(data.projects, force);
         }
       } catch (e) {

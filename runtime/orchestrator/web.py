@@ -126,6 +126,19 @@ class SupervisorBindBody(BaseModel):
     use_pstack: bool = True
 
 
+class ResolveNeedsYouBody(BaseModel):
+    action: str = "retry"
+    batch_id: str = ""
+    steering: str = ""
+    auto_start: bool = False
+
+
+class FactoryBlueprintBody(BaseModel):
+    prompt: str
+    repo_path: str = ""
+    project_id: str = ""
+
+
 class ProjectUpsertBody(BaseModel):
     id: str = ""
     name: str = ""
@@ -159,7 +172,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     if not web_index.is_file():
         web_index = Path(__file__).resolve().parent.parent / "web" / "index.html"
 
-    app = FastAPI(title="Multi-Harness Orchestrator", version="1.8.0")
+    app = FastAPI(title="Multi-Harness Orchestrator", version="1.9.0")
     app.state.engine = engine
 
     @app.get("/", response_class=HTMLResponse)
@@ -301,6 +314,32 @@ def create_app(config_path: str | None = None) -> FastAPI:
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/needs-you/resolve")
+    def resolve_needs_you(project_id: str, body: ResolveNeedsYouBody) -> dict[str, Any]:
+        try:
+            return engine.resolve_needs_you(
+                project_id,
+                action=body.action,
+                batch_id=body.batch_id,
+                steering=body.steering,
+                auto_start=body.auto_start,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/factory/blueprint")
+    def synthesize_factory_blueprint(body: FactoryBlueprintBody) -> dict[str, Any]:
+        try:
+            return engine.synthesize_factory_blueprint(
+                prompt=body.prompt,
+                repo_path=body.repo_path,
+                project_id=body.project_id,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

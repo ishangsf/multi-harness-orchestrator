@@ -45,7 +45,7 @@ from .models import (
     RoutingPolicy,
     StaticRuleConfig,
 )
-from .playbooks import detect_local_pstack, list_playbooks_metadata, normalize_playbook
+from .playbooks import detect_local_pstack, list_playbooks_metadata, normalize_playbook, resolve_effective_playbook
 from .prompts import build_auditor_prompt, build_interrogate_prompt, build_worker_prompt
 from .provider_pool import ZCodeProviderPool
 from .router import (
@@ -4025,6 +4025,7 @@ class OrchestratorEngine:
             "step": 0,
             "recent_tools": [],
             "last_action": "",
+            "recent_lines": [],
         }
         try:
             st = sfile.stat()
@@ -4044,6 +4045,7 @@ class OrchestratorEngine:
             lu = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
             max_step = 0
             tools: list[str] = []
+            recent_lines: list[str] = []
             last_action = ""
             for raw_ln in raw_text.splitlines():
                 if not raw_ln.strip():
@@ -4078,12 +4080,15 @@ class OrchestratorEngine:
                     except Exception:
                         pass
                     last_action = f"{tname} {arg_hint}".strip()
+                    step_lbl = d.get("step", max_step)
+                    recent_lines.append(f"[Step {step_lbl}] {last_action}"[:110])
             lu["total_tokens"] = lu["input_tokens"] + lu["cached_input_tokens"] + lu["output_tokens"]
             parsed = {
                 "usage": lu,
                 "step": max_step,
                 "recent_tools": tools[-6:],
                 "last_action": last_action,
+                "recent_lines": recent_lines[-6:],
             }
             with self._lock:
                 if len(self._dsh_zstd_cache) >= 32:
@@ -4216,7 +4221,7 @@ class OrchestratorEngine:
 
     def _parse_stream_log_cached(self, log_path: str, harness: str) -> dict[str, Any]:
         """Parse live in-flight Codex JSONL / AGY stream-json / DSH JSON logs with `(mtime_ns, size)` caching (P-03)."""
-        empty: dict[str, Any] = {"step": 0, "recent_tools": [], "last_action": ""}
+        empty: dict[str, Any] = {"step": 0, "recent_tools": [], "last_action": "", "recent_lines": []}
         if not log_path:
             return empty
         p = Path(log_path)
@@ -4238,6 +4243,7 @@ class OrchestratorEngine:
 
         step = 0
         tools: list[str] = []
+        recent_lines: list[str] = []
         last_action = ""
         try:
             # Read tail up to 256 KB so massive logs stay O(1) fast on every poll
@@ -4271,6 +4277,11 @@ class OrchestratorEngine:
                             cmd_txt = str(item.get("command") or "").strip()
                             tools.append("shell")
                             last_action = f"shell {cmd_txt[:70]}".strip()
+                            if et == "item.started":
+                                recent_lines.append(f"$ {cmd_txt[:96]}")
+                            elif item.get("exit_code") is not None:
+                                ec = item.get("exit_code")
+                                recent_lines.append(f"[exit {ec}] {cmd_txt[:82]}")
                         elif itype == "file_change":
                             if et == "item.completed":
                                 step += 1
@@ -4280,10 +4291,12 @@ class OrchestratorEngine:
                                 first_p = str(changes[0].get("path") or "").replace("\\", "/").split("/")[-1]
                             tools.append("edit")
                             last_action = f"edit {first_p or f'{len(changes)} file(s)'}".strip()
+                            recent_lines.append(f"[edit] {first_p or f'{len(changes)} file(s)'}")
                         elif itype == "mcp_tool_call":
                             tname = str(item.get("tool") or item.get("name") or "mcp")
                             tools.append(tname)
                             last_action = f"mcp {tname}"
+                            recent_lines.append(f"[mcp] {tname}")
                         elif itype == "reasoning" and item.get("text"):
                             txt = str(item["text"]).replace("\n", " ").strip()
                             if txt and not last_action:
@@ -4292,6 +4305,7 @@ class OrchestratorEngine:
                             txt = str(item["text"]).replace("\n", " ").strip()
                             if txt:
                                 last_action = f"输出: {txt[:68]}"
+                                recent_lines.append(f"» {txt[:96]}")
                 elif h == "agy":
                     ev = str(evt.get("event") or evt.get("type") or "")
                     if ev == "step_update" and isinstance(evt.get("step_update"), dict):
@@ -4314,6 +4328,7 @@ class OrchestratorEngine:
                                         arg_hint = v.split("/")[-1] if "/" in v and "command" not in k.lower() else v[:56]
                                         break
                             last_action = f"{tname} {arg_hint}".strip()
+                            recent_lines.append(f"[Step {step}] {last_action}"[:110])
                         elif state_s:
                             last_action = f"step #{step} ({state_s})"
                     elif ev in ("tool_use", "tool_call", "function_call"):
@@ -4321,10 +4336,12 @@ class OrchestratorEngine:
                         tname = str(evt.get("name") or evt.get("tool") or (evt.get("tool_call") or {}).get("name") or "tool")
                         tools.append(tname)
                         last_action = f"{tname}"
+                        recent_lines.append(f"[Step {step}] {tname}")
                     elif ev in ("delta", "text", "assistant") and (evt.get("text") or evt.get("content")):
                         txt = str(evt.get("text") or evt.get("content") or "").replace("\n", " ").strip()
                         if txt:
                             last_action = f"输出: {txt[:68]}"
+                            recent_lines.append(f"» {txt[:96]}")
                 else:
                     et = str(evt.get("type") or "")
                     if et == "tool_call":
@@ -4332,6 +4349,7 @@ class OrchestratorEngine:
                         tname = str(evt.get("name") or (evt.get("tool") or "tool"))
                         tools.append(tname)
                         last_action = f"{tname}"
+                        recent_lines.append(f"[Step {step}] {tname}")
                     elif et == "status" and evt.get("phase") == "step_end":
                         step += 1
         except Exception:
@@ -4341,6 +4359,7 @@ class OrchestratorEngine:
             "step": step,
             "recent_tools": tools[-6:],
             "last_action": last_action,
+            "recent_lines": recent_lines[-6:],
         }
         with self._lock:
             if len(self._stream_log_cache) >= 64:
@@ -4349,14 +4368,14 @@ class OrchestratorEngine:
         return parsed
 
     def _collect_lane_live_telemetry(self, project: ProjectConfig, lane: dict[str, Any]) -> dict[str, Any]:
-        """Extract live step/tool/action telemetry for any active lane across dsh, codex, and agy (P-03)."""
+        """Extract live step/tool/action/tail telemetry for any active lane across dsh, codex, and agy (P-03 / v1.9.0)."""
         h = str(lane.get("harness") or "").strip().lower()
         phase = str(lane.get("phase") or "").strip().lower()
         if phase == "auditor":
             alog = str(lane.get("auditor_log") or "")
             if alog and h in ("codex", "agy", "dsh"):
                 return self._parse_stream_log_cached(alog, h)
-            return {"step": 0, "recent_tools": [], "last_action": ""}
+            return {"step": 0, "recent_tools": [], "last_action": "", "recent_lines": []}
         if h == "dsh":
             wd = str(lane.get("worktree_dir") or project.repo_path)
             sfile = self._latest_dsh_session_file(wd) or self._latest_dsh_session_file(project.repo_path)
@@ -4366,11 +4385,12 @@ class OrchestratorEngine:
                     "step": parsed.get("step", 0),
                     "recent_tools": parsed.get("recent_tools", []),
                     "last_action": parsed.get("last_action", ""),
+                    "recent_lines": parsed.get("recent_lines", []),
                 }
         wlog = str(lane.get("worker_log") or "")
         if wlog and h in ("codex", "agy", "dsh"):
             return self._parse_stream_log_cached(wlog, h)
-        return {"step": 0, "recent_tools": [], "last_action": ""}
+        return {"step": 0, "recent_tools": [], "last_action": "", "recent_lines": []}
 
     def _collect_live_activity(self, project: ProjectConfig, pst: ProjectRuntimeState) -> dict[str, Any]:
         """Lightweight intra-round live telemetry backed by `(mtime_ns, size)` & 2.5s TTL caches across dsh/codex/agy."""
@@ -4513,6 +4533,14 @@ class OrchestratorEngine:
             }
 
         projects_out: list[dict[str, Any]] = []
+        today_prefix = datetime.now().strftime("%Y-%m-%d")
+        global_merged = 0
+        global_reverted = 0
+        global_effective_runs = 0
+        global_today_merged = 0
+        global_active_lanes = 0
+        global_needs_you_items: list[dict[str, Any]] = []
+
         for pid, pcfg in self.cfg.projects.items():
             pst = self.store.load_project_state(pcfg)
             latest_m = self.store.load_metrics_latest(pid)
@@ -4521,6 +4549,27 @@ class OrchestratorEngine:
             is_archived_done = compact and pst.status == "done" and not loop_alive
             all_cached_runs = self._cached_list_runs(pid)
             total_runs_count = len(all_cached_runs)
+
+            p_merged = 0
+            p_reverted = 0
+            p_eff = 0
+            p_today_merged = 0
+            for r in all_cached_runs:
+                v_str = str((r.get("verdict") or {}).get("verdict") or "").strip().lower()
+                if v_str == "cancelled":
+                    continue
+                p_eff += 1
+                is_m = bool(r.get("worktree_merged")) or (not bool(r.get("worktree_used")) and bool(r.get("progress_made")))
+                if is_m:
+                    p_merged += 1
+                    if str(r.get("finished_at") or "").startswith(today_prefix):
+                        p_today_merged += 1
+                elif bool(r.get("worktree_used")):
+                    p_reverted += 1
+            global_merged += p_merged
+            global_reverted += p_reverted
+            global_effective_runs += p_eff
+            global_today_merged += p_today_merged
             if is_archived_done:
                 runs = []
                 for r in all_cached_runs[:3]:
@@ -4596,6 +4645,56 @@ class OrchestratorEngine:
                 ln["live_step"] = tel.get("step", 0)
                 ln["live_last_action"] = tel.get("last_action", "")
                 ln["live_recent_tools"] = tel.get("recent_tools", [])
+                ln["live_tail"] = list(tel.get("recent_lines") or [])[-6:]
+                wd = str(ln.get("worktree_dir") or "").strip()
+                mods_ln = self._cached_git_modified_files(wd) if (wd and Path(wd).is_dir()) else []
+                ln["live_modified_files"] = mods_ln[:5]
+                ln["live_modified_count"] = len(mods_ln)
+
+            p_active_cnt = len(lanes_raw) if lanes_raw else (1 if pst.status == "running" else 0)
+            global_active_lanes += p_active_cnt
+            p_blocked_batches = [b for b in b_items if b.status == "blocked"]
+            p_needs_you_cnt = 0
+            for bb in p_blocked_batches:
+                p_needs_you_cnt += 1
+                global_needs_you_items.append(
+                    {
+                        "project_id": pid,
+                        "project_name": pcfg.name,
+                        "kind": "blocked_batch",
+                        "batch_id": bb.id,
+                        "title": bb.title,
+                        "reason": (bb.last_error or "连续未合入已自动熔断")[:260],
+                        "consecutive_failures": int(bb.consecutive_failures or 0),
+                        "playbook": bb.playbook,
+                        "can_arena": True,
+                    }
+                )
+            if pst.status == "human_blocked" and not p_blocked_batches:
+                p_needs_you_cnt += 1
+                global_needs_you_items.append(
+                    {
+                        "project_id": pid,
+                        "project_name": pcfg.name,
+                        "kind": "human_blocked",
+                        "batch_id": pst.active_batch_id or "",
+                        "title": f"{pcfg.name} 已熔断等待人工确认",
+                        "reason": (pst.blocking_reason or pst.last_error or "需人工确认或下发纠偏指令")[:260],
+                        "consecutive_failures": int(pst.consecutive_no_progress or 0),
+                        "playbook": pcfg.default_playbook,
+                        "can_arena": False,
+                    }
+                )
+            p_kpis = {
+                "total_runs": total_runs_count,
+                "merged_count": p_merged,
+                "reverted_count": p_reverted,
+                "merge_rate_pct": round((p_merged / p_eff) * 100.0, 1) if p_eff > 0 else 0.0,
+                "rollback_rate_pct": round((p_reverted / p_eff) * 100.0, 1) if p_eff > 0 else 0.0,
+                "today_merged": p_today_merged,
+                "needs_you_count": p_needs_you_cnt,
+                "active_lanes_count": p_active_cnt,
+            }
             projects_out.append(
                 {
                     "config": {
@@ -4639,16 +4738,33 @@ class OrchestratorEngine:
                     "metrics": latest_m,
                     "batches": batches_sum,
                     "live_activity": self._collect_live_activity(pcfg, pst),
+                    "kpis": p_kpis,
                     "harness_token_stats": proj_token_stats,
                     "recent_runs": runs,
                     "total_runs_count": total_runs_count,
                 }
             )
 
+        factory_kpis = {
+            "total_projects": len(projects_out),
+            "active_projects": sum(1 for p in projects_out if (p.get("state") or {}).get("status") != "done"),
+            "completed_projects": sum(1 for p in projects_out if (p.get("state") or {}).get("status") == "done"),
+            "active_lanes": global_active_lanes,
+            "total_runs": sum(int(p.get("total_runs_count") or 0) for p in projects_out),
+            "merged_count": global_merged,
+            "reverted_count": global_reverted,
+            "merge_rate_pct": round((global_merged / global_effective_runs) * 100.0, 1) if global_effective_runs > 0 else 0.0,
+            "rollback_rate_pct": round((global_reverted / global_effective_runs) * 100.0, 1) if global_effective_runs > 0 else 0.0,
+            "today_merged": global_today_merged,
+            "needs_you_count": len(global_needs_you_items),
+        }
+
         return {
             "rev": cur_rev,
             "unchanged": False,
             "timestamp": now_iso(),
+            "factory_kpis": factory_kpis,
+            "needs_you_items": global_needs_you_items,
             "guardrails": {
                 "min_free_disk_gb": self.cfg.guardrails.min_free_disk_gb,
                 "max_consecutive_no_progress": self.cfg.guardrails.max_consecutive_no_progress,
@@ -5748,6 +5864,232 @@ class OrchestratorEngine:
                     atomic_write_text(cfg_file, yaml.safe_dump(raw_yaml, allow_unicode=True, sort_keys=False))
             self._bump_overview_rev()
             return {"deleted": project_id}
+
+    def resolve_needs_you(
+        self,
+        project_id: str,
+        *,
+        action: str = "retry",
+        batch_id: str = "",
+        steering: str = "",
+        auto_start: bool = False,
+    ) -> dict[str, Any]:
+        """Resolve blocked batches or human_blocked state from the Needs-You inbox / Kanban column in one click (v1.9.0)."""
+        act = str(action or "retry").strip().lower()
+        if act not in ("retry", "arena", "skip_done", "retry_all"):
+            raise ValueError("action 须为 retry / arena / skip_done / retry_all")
+        resolved_ids: list[str] = []
+        with self._project_merge_lock(project_id):
+            with self._lock:
+                project = self._get_project(project_id)
+                p_dir = self.store.project_dir(project_id)
+                items, _ = load_batches(project, p_dir)
+                target_bid = str(batch_id or "").strip()
+                if act == "retry_all":
+                    for b in items:
+                        if b.status == "blocked":
+                            b.status = "pending"
+                            b.consecutive_failures = 0
+                            b.last_error = ""
+                            resolved_ids.append(b.id)
+                elif target_bid:
+                    found = False
+                    for b in items:
+                        if b.id == target_bid:
+                            found = True
+                            if act == "skip_done":
+                                b.status = "done"
+                                b.last_commit = b.last_commit or "human-approved"
+                                b.last_error = ""
+                            elif act == "arena":
+                                b.status = "pending"
+                                b.strategy = "arena_race"
+                                b.last_error = ""
+                            else:
+                                b.status = "pending"
+                                b.consecutive_failures = 0
+                                b.last_error = ""
+                            resolved_ids.append(b.id)
+                            break
+                    if not found:
+                        raise KeyError(f"Unknown batch: {target_bid}")
+                if resolved_ids:
+                    save_batches(project, p_dir, items)
+                pst = self.store.load_project_state(project)
+                if steering.strip():
+                    pst.manual_steering = steering.strip()
+                if pst.status in ("human_blocked", "error", "paused"):
+                    pst.status = "idle"
+                    pst.blocking_reason = ""
+                    pst.last_error = ""
+                    pst.consecutive_no_progress = 0
+                if target_bid and act in ("retry", "arena"):
+                    pst.resume_batch_id = target_bid
+                self.store.save_project_state(pst)
+                append_decision_tsv_row(
+                    p_dir,
+                    phase=target_bid or "needs_you",
+                    decision=f"Human resolved via '{act}' ({', '.join(resolved_ids) or 'project_gate'})",
+                    why=steering.strip()[:160] or "Manual sign-off from Needs-You inbox",
+                    evidence=f"action={act}",
+                    result="resolved",
+                )
+        self._emit_project_event(
+            project_id,
+            "human_resolved",
+            f"人工已处理阻塞项 ({act}): {', '.join(resolved_ids) or project_id}",
+            summary=steering.strip()[:220] or "已解除阻塞状态，恢复就绪。",
+            severity="info",
+            data={"action": act, "resolved_batches": resolved_ids},
+        )
+        started = False
+        if auto_start:
+            try:
+                started = self.start_loop(project_id)
+            except Exception:
+                started = False
+        return {
+            "project_id": project_id,
+            "action": act,
+            "resolved_batches": resolved_ids,
+            "started": started,
+        }
+
+    def synthesize_factory_blueprint(
+        self,
+        *,
+        prompt: str,
+        repo_path: str = "",
+        project_id: str = "",
+    ) -> dict[str, Any]:
+        """0-Token deterministic natural-language Factory Blueprint synthesizer (v1.9.0 Software Factory Wizard)."""
+        raw_prompt = str(prompt or "").strip()
+        if not raw_prompt:
+            raise ValueError("请输入一句话任务目标")
+
+        repo_clean = str(repo_path or "").strip().strip('"').strip("'")
+        repo_dir = Path(repo_clean).expanduser().resolve() if repo_clean else None
+        repo_exists = bool(repo_dir and repo_dir.is_dir())
+
+        # 1. Infer pstack playbook from natural language prompt
+        playbook = resolve_effective_playbook("auto", "auto", raw_prompt)
+
+        # 2. Extract optional daily cutoff time (e.g. "07:30", "明早7:30", "明早 8点", "by morning")
+        cutoff_time = ""
+        m_hm = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", raw_prompt)
+        if m_hm:
+            cutoff_time = f"{int(m_hm.group(1)):02d}:{m_hm.group(2)}"
+        else:
+            m_zh = re.search(r"(?:明早|早上|次日|凌晨|晚间|今晚)?\s*([01]?\d|2[0-3])\s*点(?:半|([0-5]?\d)分?)?", raw_prompt)
+            if m_zh:
+                hh = int(m_zh.group(1))
+                mm = 30 if "半" in m_zh.group(0) else int(m_zh.group(2) or 0)
+                cutoff_time = f"{hh:02d}:{mm:02d}"
+            elif any(k in raw_prompt.lower() for k in ("by morning", "overnight", "明早", "通宵", "睡觉", "going to bed")):
+                cutoff_time = "07:30"
+
+        # 3. Extract desired parallelism (1~6)
+        max_parallel = 3 if (repo_exists and (repo_dir / ".git").exists()) else 1
+        m_par = re.search(r"([1-6])\s*(?:路|并发|lanes?|parallel|worktrees?)", raw_prompt, re.IGNORECASE)
+        if m_par:
+            max_parallel = max(1, min(6, int(m_par.group(1))))
+        elif any(k in raw_prompt.lower() for k in ("串行", "单路", "serial", "1 lane")):
+            max_parallel = 1
+
+        # 4. Auto-detect repository preset & real hard gates when repo_path exists
+        preset = "generic_git"
+        gate_cmds_out: list[dict[str, Any]] = []
+        if repo_exists and repo_dir is not None:
+            has_py = any((repo_dir / f).exists() for f in ("pyproject.toml", "requirements.txt", "setup.py")) or (repo_dir / "backend").is_dir()
+            has_node = (repo_dir / "package.json").is_file() or (repo_dir / "frontend" / "package.json").is_file()
+            if has_py and has_node:
+                preset = "fullstack_py_node"
+            elif has_py:
+                preset = "python"
+            elif has_node:
+                preset = "node_vite"
+            g_objs, _ = self._preset_gates_and_rules(preset, repo_dir)
+            # Also inspect package.json scripts to enrich Node/Vitest gates cleanly
+            pkg_file = (repo_dir / "package.json") if (repo_dir / "package.json").is_file() else (repo_dir / "frontend" / "package.json")
+            if pkg_file.is_file():
+                try:
+                    import json as _json
+
+                    pkg = _json.loads(pkg_file.read_text(encoding="utf-8", errors="replace"))
+                    scripts = pkg.get("scripts") if isinstance(pkg, dict) and isinstance(pkg.get("scripts"), dict) else {}
+                    npm_cmd = "npm.cmd" if os.name == "nt" else "npm"
+                    fe_cwd = "." if pkg_file.parent == repo_dir else pkg_file.parent.relative_to(repo_dir).as_posix()
+                    if "test" in scripts and not any("test" in g.name for g in g_objs):
+                        g_objs.append(GateCommandConfig(name="unit_tests", command=[npm_cmd, "run", "test"], cwd=fe_cwd, timeout_seconds=180, required=True))
+                except Exception:
+                    pass
+            gate_cmds_out = [
+                {"name": gc.name, "command": list(gc.command), "cwd": gc.cwd, "timeout_seconds": gc.timeout_seconds, "required": gc.required}
+                for gc in g_objs
+            ]
+        else:
+            gate_cmds_out = [
+                {"name": "git_repo_ok", "command": ["git", "rev-parse", "--is-inside-work-tree"], "cwd": ".", "timeout_seconds": 30, "required": True}
+            ]
+
+        # 5. Select installed heterogeneous 5-role team
+        inst = self._installed_map()
+        avail = [h for h in ("dsh", "codex", "agy", "zcode") if inst.get(h)] or ["dsh", "agy", "codex"]
+        bw = "dsh" if "dsh" in avail else avail[0]
+        fw = "agy" if "agy" in avail else (avail[1] if len(avail) > 1 else avail[0])
+        fb = "codex" if "codex" in avail else (next((h for h in avail if h != bw), bw))
+        ba = next((h for h in ("agy", "codex", "dsh") if h in avail and h != bw), fb)
+        fa = next((h for h in ("codex", "dsh", "agy") if h in avail and h != fw), bw)
+
+        # 6. Derive project ID & friendly display name
+        clean_pid = str(project_id or "").strip().lower()
+        if not clean_pid:
+            stem = repo_dir.name if repo_dir else re.sub(r"[^a-z0-9]+", "-", raw_prompt.lower())[:24]
+            base_slug = re.sub(r"[^a-z0-9_-]+", "-", stem.lower()).strip("-_") or "factory"
+            suffix_date = datetime.now().strftime("%m%d")
+            clean_pid = f"{base_slug}-{suffix_date}" if base_slug in self.cfg.projects else base_slug
+            if clean_pid in self.cfg.projects:
+                clean_pid = f"{base_slug}-{datetime.now().strftime('%m%d%H%M')}"
+        display_name = (repo_dir.name if repo_dir else "新建编排工厂") + f" · {playbook}"
+
+        return {
+            "prompt": raw_prompt,
+            "goal": raw_prompt[:240],
+            "project_id": clean_pid,
+            "name": display_name,
+            "repo_path": str(repo_dir) if repo_dir else repo_clean,
+            "repo_exists": repo_exists,
+            "preset": preset,
+            "playbook": playbook,
+            "pstack_discipline": True,
+            "cutoff_time": cutoff_time,
+            "max_parallel_batches": max_parallel,
+            "supervisor_agent": "antigravity",
+            "supervisor_model": "flash",
+            "use_pstack": True,
+            "roles": {
+                "backend_worker": bw,
+                "frontend_worker": fw,
+                "fallback_worker": fb,
+                "backend_auditor": ba,
+                "frontend_auditor": fa,
+            },
+            "workflow": [
+                {"id": "pending", "label": "待办队列"},
+                {"id": "building", "label": "Worktree 沙箱执行"},
+                {"id": "proving", "label": "0-Token 硬门禁 & 异构裁判"},
+                {"id": "needs_you", "label": "需你介入"},
+                {"id": "merged", "label": "自动合入主干"},
+            ],
+            "gate_commands": gate_cmds_out,
+            "checks_summary": [
+                f"0-Token 硬门禁：{len(gate_cmds_out)} 条确定性校验（{', '.join(g['name'] for g in gate_cmds_out[:3])}）",
+                f"pstack 剧本内核：默认 `{playbook}` + worker.md 铁律 + 裁判 No-Slop 审查",
+                f"异构防自审：后端 {bw}→{ba} · 前端 {fw}→{fa} · 备用 {fb}",
+                f"并发与收口：{max_parallel} 路独立 Worktree" + (f" · 到点 {cutoff_time} 优雅收口" if cutoff_time else " · 持续推进至收敛"),
+            ],
+            "pstack_info": detect_local_pstack(),
+        }
 
     def read_latest_log(
         self,
