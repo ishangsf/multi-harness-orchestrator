@@ -255,6 +255,7 @@ class RoundWorktree:
         self.skip_reason: str = ""
         self.last_rebase_meta: dict[str, Any] = {}
         self.last_patch_meta: dict[str, Any] = {}
+        self.keep_branch_on_cleanup: bool = False
 
     def setup(self) -> bool:
         """Create an isolated worktree if main_repo is a clean git repository."""
@@ -869,8 +870,28 @@ class RoundWorktree:
             "reason": "",
         }
 
+    def prepare_supervised_branch(self) -> dict[str, Any]:
+        """Keep the verified worktree branch intact for human merge approval (`supervised` autonomy mode)."""
+        if not self.active or not self.worktree_dir.is_dir():
+            return {}
+        wt_head = _git(self.worktree_dir, ["rev-parse", "HEAD"]).stdout.strip()
+        if not wt_head or wt_head == self.base_head:
+            return {}
+        files_raw = _git(self.worktree_dir, ["diff", "--name-only", f"{self.base_head}..{wt_head}"], timeout=20).stdout or ""
+        files_changed = [f.strip().replace("\\", "/") for f in files_raw.splitlines() if f.strip()]
+        shortstat = (_git(self.worktree_dir, ["diff", "--shortstat", f"{self.base_head}..{wt_head}"], timeout=20).stdout or "").strip()
+        self.keep_branch_on_cleanup = True
+        return {
+            "branch_name": self.branch_name,
+            "base_head": self.base_head,
+            "head_commit": wt_head,
+            "shortstat": shortstat,
+            "files_changed": files_changed[:25],
+            "files_count": len(files_changed),
+        }
+
     def cleanup(self) -> None:
-        """Safely unlink junctions FIRST, then remove the worktree and temporary branch."""
+        """Safely unlink junctions FIRST, then remove the worktree and temporary branch (unless preserved for supervised approval)."""
         # 1. Remove every junction/symlink we created before touching the worktree directory!
         for link in list(self.linked_dirs):
             _remove_dir_link(link)
@@ -896,8 +917,9 @@ class RoundWorktree:
                 shutil.rmtree(self.worktree_dir, ignore_errors=True)
                 _git(self.main_repo, ["worktree", "prune"])
 
-        # 3. Delete temporary branch
-        _git(self.main_repo, ["branch", "-D", self.branch_name], timeout=15)
+        # 3. Delete temporary branch (skip when kept alive for supervised human sign-off!)
+        if not self.keep_branch_on_cleanup:
+            _git(self.main_repo, ["branch", "-D", self.branch_name], timeout=15)
         self.active = False
 
     def info(self) -> dict[str, Any]:
@@ -1020,3 +1042,38 @@ def cleanup_orphan_worktrees(
         "disk_free_after_gb": free_after,
         "reclaimed_mb": reclaimed_mb,
     }
+
+
+def merge_supervised_branch(main_repo: str | Path, branch_name: str) -> tuple[bool, str]:
+    """Merge a human-approved supervised worktree branch into `main_repo` (ff-only first, then clean cherry-pick/merge)."""
+    repo = Path(main_repo).resolve()
+    br = str(branch_name or "").strip()
+    if not br:
+        return False, "branch_name is empty"
+    ver = _git(repo, ["rev-parse", "--verify", f"refs/heads/{br}"], timeout=15)
+    if ver.returncode != 0:
+        return False, f"branch not found: {br}"
+    st_res = _git(repo, ["status", "--porcelain"], timeout=15)
+    tracked_dirty = [ln for ln in (st_res.stdout or "").splitlines() if ln and not ln.startswith("??")]
+    if tracked_dirty:
+        return False, f"main repo has {len(tracked_dirty)} uncommitted file(s)"
+    ff = _git(repo, ["merge", "--ff-only", br], timeout=30)
+    if ff.returncode != 0:
+        # Main moved while awaiting human sign-off -> try clean non-conflict 3-way merge without auto-editing
+        m3 = _git(repo, ["merge", "--no-edit", br], timeout=45)
+        if m3.returncode != 0:
+            _git(repo, ["merge", "--abort"], timeout=20)
+            return False, f"merge conflict with moved main: {(m3.stderr or m3.stdout).strip()[:240]}"
+    new_head = _git(repo, ["rev-parse", "HEAD"], timeout=15).stdout.strip()
+    _git(repo, ["branch", "-D", br], timeout=15)
+    return True, new_head
+
+
+def discard_supervised_branch(main_repo: str | Path, branch_name: str) -> bool:
+    """Delete a rejected supervised worktree branch cleanly."""
+    repo = Path(main_repo).resolve()
+    br = str(branch_name or "").strip()
+    if not br:
+        return False
+    res = _git(repo, ["branch", "-D", br], timeout=15)
+    return res.returncode == 0

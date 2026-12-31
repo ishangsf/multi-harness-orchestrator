@@ -400,6 +400,7 @@ def summarize_batches(items: list[BatchItem], project: ProjectConfig, *, compact
     total = len(items)
     done = sum(1 for b in items if b.status == "done")
     blocked = sum(1 for b in items if b.status == "blocked")
+    awaiting_approval = sum(1 for b in items if b.status == "awaiting_approval")
     running = sum(1 for b in items if b.status == "running")
     pending = sum(1 for b in items if b.status == "pending")
     pct = round((done / total) * 100.0, 1) if total > 0 else 0.0
@@ -484,6 +485,7 @@ def summarize_batches(items: list[BatchItem], project: ProjectConfig, *, compact
         "running": running,
         "pending": pending,
         "blocked": blocked,
+        "awaiting_approval": awaiting_approval,
         "pct": pct,
         "next_batch_id": next_b.id if next_b else "",
         "dag_diagnostics": analyze_batch_dag(items),

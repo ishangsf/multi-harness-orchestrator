@@ -3,13 +3,18 @@ name: multi-harness-orchestrator
 description: 接入、配置与控制本地 Multi-Harness Orchestrator（五岗位灵活异构互审与备用接管 + 多 Worktree 并发沙箱与 patch-id 智能变基 + 连续2次失败自动双引擎并行赛马 + 0-Token 符号微地图与硬门禁 + 实跑对抗挑刺 + 三档推理预算 + 班次晨检交接报告）。当用户要配置项目目录、配置前后端/备用接管与异构裁判绑定、打开粒子拓扑编排台、管理并发子批队列、触发赛马或挑刺、切换推理预算或生成交接报告时使用。
 ---
 
-# Multi-Harness Orchestrator 编排技能（v1.10.0 · 零测试拦截 · P0/P1/P2 收敛与 R2 仲裁 · 补丁自动续修版）
+# Multi-Harness Orchestrator 编排技能（v1.11.0 · Project Brain · Playwright 真机验证 · 先审后合 & 自动拆批 DAG · Bombadil UI Fuzzing）
 
 本插件内置自包含编排内核（默认工作区存储在 `~/.multi-harness-orchestrator/workspace/`），支持用户通过控制台 UI 或 `mho_configure` 手动指定任意外部编排器目录与本地端口（默认 `http://127.0.0.1:8787`），无任何硬编码本机路径。
 
-## 核心编排特性（v1.10.0）
+## 核心编排特性（v1.11.0）
 
-1. **三大实战稳健护栏（零测试拦截 + P0/P1/P2 收敛与 R2 异构仲裁 + 补丁自动续修）**：
+1. **四大高杠杆智能工程能力（Project Brain + Playwright 真机门禁 + 先审后合 & 自动拆批 DAG + Bombadil Fuzzing）**：
+   - **Project Brain 持久记忆与架构摸底**：在 `state/<project>/brain/` 维护 Obsidian 兼容的 `gotchas.md` / `invariants.md` / `architecture.md`；回滚、审批退回或 Fuzzing 违例自动去重沉淀（上限防膨胀），每轮 0-Token 按路径与关键词精准召回 Top-5（≤1500 字符）注入 Worker Prompt；支持 `brain-survey` 一键 0-Token 摸底。
+   - **前端/全栈 Playwright 无头真机 UI 门禁**：可选 `verify_profile` 仅对前端/全栈/`visual-parity` 切片触发轻量无头浏览器冒烟（零 `console.error` / `pageerror` / HTTP 5xx / 非白屏 / 刷新往返），通过不存图、失败留证截图，未装 Playwright 优雅跳过；支持 `verify-ui` 按需手动复验。
+   - **`supervised` 先审后合入与一句话自动拆批 DAG**：支持项目级与子批级 `merge_mode: auto | supervised`；门禁与裁判全绿后保留分支进入 `🟠 需你介入 (Needs you)` 供一键 `approve-merge` 或 `reject-merge`（退回意见自动写入 Brain）；一句话建厂蓝图（`/api/factory/blueprint`）内置 0-Token Work-Conserving 初始子批 DAG 自动拆解。
+   - **Interrogate Bombadil 自主 UI 属性 Fuzzing**：支持 `bombadil-fuzz` 模式动态探测本机 `bombadil` CLI，对运行中 Web 应用执行 15–180 秒自主探索并解析 Trace Shrinking 最小复现步骤沉淀到 Brain。
+2. **三大实战稳健护栏（零测试拦截 + P0/P1/P2 收敛与 R2 异构仲裁 + 补丁自动续修）**：
    - **零测试空跑阻断**：自动解析 Maven Surefire / Node (Vitest/Jest/Mocha/`node --test`) / `unittest` / `pytest` / `go test` / `cargo test` 真实非跳过通过数，严防 `exit_code == 0` 空跑假绿。
    - **复核防发散与僵局仲裁**：裁判 `findings` 强制 P0/P1/P2 分级，仅含 P2 建议且硬门禁全绿时自动收敛放行并收入 `parked_followups`；检出移动球门震荡或连续绿门禁驳回时自动拉起第三异构模型担任 R2 独立仲裁官一锤定音。
    - **阻塞补丁脱敏落盘与自动 `git apply --index` 续修**：回滚/阻塞补丁过滤敏感与缓存路径并脱敏凭据落盘，下轮新建 Worktree 后自动 `git apply --index` 恢复暂存进入定点修复（支持纠偏口令“从零重写/忽略旧补丁”跳过）。
@@ -49,9 +54,9 @@ description: 接入、配置与控制本地 Multi-Harness Orchestrator（五岗�
 - `mho_batches`：查询、保存或更新项目的有序子批队列（支持 `role`、`depends_on`、`priority`、`allowed_paths` 路径白名单防越区与 `resume_batch_id` 断点续跑）。
 - `mho_handoff`：一键生成含 **晨检重点关注（Attention）** 与 `decisions.tsv` 账本的 Markdown 班次交接报告。
 - `mho_configure`：查看或修改用户级目录配置（`~/.multi-harness-orchestrator/settings.json`）。
-- `mho_manage_project`：列出、添加、编辑或移除目标 Git 项目仓库目录（支持 `worktree_link_paths` 与 `gate_commands_json` 无损更新）。
-- `mho_overview`：查询全部 Harness、实时 Token/缓存命中率、ZCode Key 池、并发沙箱与子批队列进度。
-- `orchestrator_action`：执行 `preflight` / `optimize-dag` / `retry-blocked` / `arena-blocked` / `retry-all-blocked` / `gate` / `dry-run` / `run-once` / `start` / `pause` / `stop` / `burst` / `steering` / `reset-cooldown` / `codex-iq` / `interrogate` / `cleanup-worktrees` / `arena-race` / `arena-best-of` / `budget`。
+- `mho_manage_project`：列出、添加、编辑或移除目标 Git 项目仓库目录（支持 `worktree_link_paths`、`gate_commands_json`、`merge_mode`、`brain_enabled` 无损更新）。
+- `mho_overview`：查询全部 Harness、实时 Token/缓存命中率、ZCode Key 池、并发沙箱、Project Brain 摘要、待批准合入与子批队列进度。
+- `orchestrator_action`：执行 `preflight` / `optimize-dag` / `brain-survey` / `verify-ui` / `bombadil-fuzz` / `approve-merge` / `reject-merge` / `retry-blocked` / `arena-blocked` / `retry-all-blocked` / `gate` / `dry-run` / `run-once` / `start` / `pause` / `stop` / `burst` / `steering` / `reset-cooldown` / `codex-iq` / `interrogate` / `cleanup-worktrees` / `arena-race` / `arena-best-of` / `budget`。
 - `mho_switch_primary`：经典模式下切换主力执行层（`dsh` ↔ `zcode`）。
 - `mho_update_model`：更新并持久化 `dsh` / `codex` / `agy` 的全局模型、通道或推理强度。
 - `orchestrator_logs`：读取最新 Worker/裁判日志或项目 `PROGRESS.md`。

@@ -20,6 +20,7 @@ def build_worker_prompt(
     arena_arm_label: str = "",
     playbook: str = "",
     auto_resumed_patch_info: dict[str, Any] | None = None,
+    brain_section: str = "",
 ) -> str:
     git = metrics.get("git") or {}
     summary = metrics.get("summary") or {}
@@ -127,7 +128,7 @@ You are a brand-new, stateless coding Worker session. The outer orchestrator aut
 ```json
 {json.dumps(summary, ensure_ascii=False, indent=2)}
 ```
-{codemap_section}{correction_block}
+{codemap_section}{brain_section}{correction_block}
 ## 3. Bounded Slice For This Round
 {slice_text}
 {pstack_section}

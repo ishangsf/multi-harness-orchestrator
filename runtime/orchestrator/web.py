@@ -73,6 +73,7 @@ class BatchUpdateBody(BaseModel):
     priority: str | None = None
     strategy: str | None = None
     playbook: str | None = None
+    merge_mode: str | None = None
     set_resume: bool = False
 
 
@@ -95,6 +96,29 @@ class ArenaTriggerBody(BaseModel):
 
 class InterrogateBody(BaseModel):
     scope_ref: str = ""
+    mode: str = "adversarial"
+    url: str = ""
+    duration_seconds: int = 45
+    spec_file: str = ""
+
+
+class BrainEntryBody(BaseModel):
+    category: str = "gotcha"
+    title: str = ""
+    body: str
+    paths: list[str] | None = None
+    tags: list[str] | None = None
+
+
+class ApprovalRejectBody(BaseModel):
+    steering: str = ""
+
+
+class VerifyUiBody(BaseModel):
+    force: bool = True
+    keep_screenshots: bool = False
+    role: str = "frontend"
+    playbook: str = ""
 
 
 class RunOnceBody(BaseModel):
@@ -137,6 +161,7 @@ class FactoryBlueprintBody(BaseModel):
     prompt: str
     repo_path: str = ""
     project_id: str = ""
+    decompose_batches: bool = True
 
 
 class ProjectUpsertBody(BaseModel):
@@ -162,6 +187,9 @@ class ProjectUpsertBody(BaseModel):
     max_parallel_batches: int | None = None
     pstack_discipline: bool | None = None
     default_playbook: str | None = None
+    merge_mode: str | None = None
+    brain_enabled: bool | None = None
+    verify_profile: dict[str, Any] | None = None
     initial_goal: str = ""
 
 
@@ -172,7 +200,7 @@ def create_app(config_path: str | None = None) -> FastAPI:
     if not web_index.is_file():
         web_index = Path(__file__).resolve().parent.parent / "web" / "index.html"
 
-    app = FastAPI(title="Multi-Harness Orchestrator", version="1.10.0")
+    app = FastAPI(title="Multi-Harness Orchestrator", version="1.11.0")
     app.state.engine = engine
 
     @app.get("/", response_class=HTMLResponse)
@@ -339,7 +367,80 @@ def create_app(config_path: str | None = None) -> FastAPI:
                 prompt=body.prompt,
                 repo_path=body.repo_path,
                 project_id=body.project_id,
+                decompose_batches=body.decompose_batches,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/projects/{project_id}/brain")
+    def get_project_brain(project_id: str) -> dict[str, Any]:
+        try:
+            return engine.get_project_brain(project_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/brain/entries")
+    def add_project_brain_entry(project_id: str, body: BrainEntryBody) -> dict[str, Any]:
+        try:
+            return engine.add_project_brain_entry(
+                project_id,
+                category=body.category,
+                title=body.title,
+                body=body.body,
+                paths=body.paths,
+                tags=body.tags,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/projects/{project_id}/brain/entries/{entry_id}")
+    def delete_project_brain_entry(project_id: str, entry_id: str) -> dict[str, Any]:
+        try:
+            return engine.delete_project_brain_entry(project_id, entry_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/brain/survey")
+    def run_project_codebase_survey(project_id: str) -> dict[str, Any]:
+        try:
+            return engine.run_project_codebase_survey(project_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/verify-ui")
+    def run_project_verify_ui(project_id: str, body: VerifyUiBody | None = None) -> dict[str, Any]:
+        try:
+            b = body or VerifyUiBody()
+            return engine.run_project_verify_ui(
+                project_id,
+                force=b.force,
+                keep_screenshots=b.keep_screenshots,
+                role=b.role,
+                playbook=b.playbook,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/approvals/{approval_id}/approve")
+    def approve_pending_merge(project_id: str, approval_id: str) -> dict[str, Any]:
+        try:
+            return engine.approve_pending_merge(project_id, approval_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    @app.post("/api/projects/{project_id}/approvals/{approval_id}/reject")
+    def reject_pending_merge(project_id: str, approval_id: str, body: ApprovalRejectBody | None = None) -> dict[str, Any]:
+        try:
+            st = body.steering if body is not None else ""
+            return engine.reject_pending_merge(project_id, approval_id, steering=st)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
@@ -519,8 +620,15 @@ def create_app(config_path: str | None = None) -> FastAPI:
     @app.post("/api/projects/{project_id}/interrogate")
     def interrogate_project(project_id: str, body: InterrogateBody | None = None) -> dict[str, Any]:
         try:
-            sref = body.scope_ref if body is not None else ""
-            return engine.run_interrogate_audit(project_id, scope_ref=sref)
+            b = body or InterrogateBody()
+            return engine.run_interrogate_audit(
+                project_id,
+                scope_ref=b.scope_ref,
+                mode=b.mode,
+                url=b.url,
+                duration_seconds=b.duration_seconds,
+                spec_file=b.spec_file,
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc))
         except RuntimeError as exc:

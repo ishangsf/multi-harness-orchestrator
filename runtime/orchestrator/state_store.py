@@ -248,6 +248,19 @@ class StateStore:
         data = read_json_if_exists(self.state_root / "codex_iq_latest.json")
         return data if isinstance(data, dict) else None
 
+    def load_pending_approvals(self, project_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            p = self.project_dir(project_id) / "pending_approvals.json"
+            raw = read_json_if_exists(p)
+            if isinstance(raw, list):
+                return [dict(x) for x in raw if isinstance(x, dict)]
+            return []
+
+    def save_pending_approvals(self, project_id: str, items: list[dict[str, Any]]) -> None:
+        with self._lock:
+            p = self.project_dir(project_id) / "pending_approvals.json"
+            atomic_write_json(p, list(items or []))
+
     def latest_event_seq(self, project_id: str) -> int:
         with self._lock:
             p = self.project_dir(project_id) / "events.jsonl"

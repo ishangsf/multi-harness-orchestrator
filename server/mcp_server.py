@@ -593,6 +593,9 @@ def mho_proxy(method: str = "GET", path: str = "/api/overview", body: dict[str, 
                 "/iq-check",
                 "/cleanup-worktrees",
                 "/arena-trigger",
+                "/verify-ui",
+                "/brain/survey",
+                "/approvals/",
             )
         ):
             timeout = 900.0
@@ -650,6 +653,8 @@ def orchestrator_manage_project(
     max_parallel_batches: int = 0,
     pstack_discipline: bool | None = None,
     default_playbook: str = "",
+    merge_mode: str = "",
+    brain_enabled: bool | None = None,
 ) -> str:
     """Add, update, list, or remove target Git project repositories in the orchestrator (action: list | add | update | remove). For action='update', omitted/empty fields preserve existing configuration."""
     act = action.strip().lower()
@@ -690,6 +695,10 @@ def orchestrator_manage_project(
                 payload["pstack_discipline"] = bool(pstack_discipline)
             if default_playbook.strip():
                 payload["default_playbook"] = default_playbook.strip()
+            if merge_mode.strip():
+                payload["merge_mode"] = merge_mode.strip().lower()
+            if brain_enabled is not None:
+                payload["brain_enabled"] = bool(brain_enabled)
         else:
             if not project_id.strip() and not repo_path.strip():
                 raise ValueError("project_id (or repo_path) is required for action='update'")
@@ -720,6 +729,10 @@ def orchestrator_manage_project(
                 payload["pstack_discipline"] = bool(pstack_discipline)
             if default_playbook.strip():
                 payload["default_playbook"] = default_playbook.strip()
+            if merge_mode.strip():
+                payload["merge_mode"] = merge_mode.strip().lower()
+            if brain_enabled is not None:
+                payload["brain_enabled"] = bool(brain_enabled)
         return json.dumps(_call_backend("POST", "/api/projects", payload), ensure_ascii=False, indent=2)
     raise ValueError(f"Unsupported action: {action}")
 
@@ -741,7 +754,7 @@ def orchestrator_action(
     harness: str = "",
     batch_id: str = "",
 ) -> str:
-    """Run an orchestrator action: preflight | optimize-dag | gate | dry-run | run-once | start | pause | stop | burst | steering | reset-cooldown | codex-iq | interrogate | cleanup-worktrees | arena-race | arena-best-of | budget."""
+    """Run an orchestrator action: preflight | optimize-dag | gate | dry-run | run-once | start | pause | stop | burst | steering | reset-cooldown | codex-iq | interrogate | bombadil-fuzz | brain-survey | verify-ui | approve-merge | reject-merge | cleanup-worktrees | arena-race | arena-best-of | budget | retry-blocked | arena-blocked | retry-all-blocked."""
     act = action.strip().lower()
     if act == "preflight":
         res = _call_backend("POST", f"/api/projects/{project_id}/preflight", timeout=20.0)
@@ -770,7 +783,28 @@ def orchestrator_action(
     elif act == "codex-iq":
         res = _call_backend("POST", "/api/harnesses/codex/iq-check", timeout=180.0)
     elif act == "interrogate":
-        res = _call_backend("POST", f"/api/projects/{project_id}/interrogate", {"scope_ref": text.strip()}, timeout=900.0)
+        res = _call_backend("POST", f"/api/projects/{project_id}/interrogate", {"scope_ref": text.strip(), "mode": "adversarial"}, timeout=900.0)
+    elif act == "bombadil-fuzz":
+        res = _call_backend(
+            "POST",
+            f"/api/projects/{project_id}/interrogate",
+            {"mode": "bombadil_fuzz", "url": text.strip(), "duration_seconds": 45},
+            timeout=900.0,
+        )
+    elif act == "brain-survey":
+        res = _call_backend("POST", f"/api/projects/{project_id}/brain/survey", timeout=120.0)
+    elif act == "verify-ui":
+        res = _call_backend("POST", f"/api/projects/{project_id}/verify-ui", {"force": True, "keep_screenshots": bool(enabled)}, timeout=300.0)
+    elif act == "approve-merge":
+        aid = batch_id.strip() or text.strip()
+        if not aid:
+            raise ValueError("approval_id (pass via batch_id or text) is required for approve-merge")
+        res = _call_backend("POST", f"/api/projects/{project_id}/approvals/{aid}/approve", timeout=120.0)
+    elif act == "reject-merge":
+        aid = batch_id.strip()
+        if not aid:
+            raise ValueError("approval_id (pass via batch_id) is required for reject-merge")
+        res = _call_backend("POST", f"/api/projects/{project_id}/approvals/{aid}/reject", {"steering": text.strip()}, timeout=60.0)
     elif act == "cleanup-worktrees":
         res = _call_backend("POST", f"/api/projects/{project_id}/cleanup-worktrees", timeout=120.0)
     elif act in ("arena-race", "arena-best-of"):

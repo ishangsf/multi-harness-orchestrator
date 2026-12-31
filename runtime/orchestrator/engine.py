@@ -27,6 +27,15 @@ from .batches import (
     save_batches,
     summarize_batches,
 )
+from .bombadil_runner import detect_bombadil_cli, run_bombadil_ui_fuzz
+from .brain import (
+    append_brain_entry,
+    auto_record_round_gotcha,
+    delete_brain_entry,
+    generate_codebase_survey,
+    load_brain_snapshot,
+    render_brain_prompt_section,
+)
 from .codemap import build_prioritized_git_diff
 from .gates.common import check_disk_free_gb, collect_git_diff_between
 from .gates.generic_gate import check_guard_ports, compute_command_progress, run_command_gate, snapshot_untracked_files
@@ -44,6 +53,7 @@ from .models import (
     RoundRecord,
     RoutingPolicy,
     StaticRuleConfig,
+    VerifyProfileConfig,
 )
 from .playbooks import detect_local_pstack, list_playbooks_metadata, normalize_playbook, resolve_effective_playbook
 from .prompts import build_auditor_prompt, build_deadlock_arbitration_prompt, build_interrogate_prompt, build_worker_prompt
@@ -68,7 +78,13 @@ from .router import (
     validate_role_bindings,
 )
 from .state_store import StateStore, atomic_write_text, now_iso
-from .worktree import RoundWorktree, cleanup_orphan_worktrees
+from .verify_e2e import detect_playwright_runtime, run_playwright_verify_probe, should_run_verify_profile
+from .worktree import (
+    RoundWorktree,
+    cleanup_orphan_worktrees,
+    discard_supervised_branch,
+    merge_supervised_branch,
+)
 
 
 def stabilize_progress_verdict(
@@ -252,6 +268,9 @@ class OrchestratorEngine:
         ignore_untracked: set[str] | None = None,
         verified_clean_base: bool = False,
         targeted_related_only_paths: list[str] | None = None,
+        role: str = "",
+        playbook: str = "",
+        run_verify_ui: bool = False,
     ) -> dict[str, Any]:
         """Run 0-Token hard gate with a bounded concurrency semaphore for heavy script checks (build/Vitest)."""
         if not run_scripts:
@@ -262,6 +281,9 @@ class OrchestratorEngine:
                 head_before=head_before,
                 ignore_untracked=ignore_untracked,
                 verified_clean_base=verified_clean_base,
+                role=role,
+                playbook=playbook,
+                run_verify_ui=False,
             )
         with self._gate_sem:
             return self._run_gate(
@@ -272,6 +294,9 @@ class OrchestratorEngine:
                 ignore_untracked=ignore_untracked,
                 verified_clean_base=verified_clean_base,
                 targeted_related_only_paths=targeted_related_only_paths,
+                role=role,
+                playbook=playbook,
+                run_verify_ui=run_verify_ui,
             )
 
     def _get_verified_head_metrics(self, project_id: str, head: str) -> dict[str, Any] | None:
@@ -1048,8 +1073,11 @@ class OrchestratorEngine:
         ignore_untracked: set[str] | None = None,
         verified_clean_base: bool = False,
         targeted_related_only_paths: list[str] | None = None,
+        role: str = "",
+        playbook: str = "",
+        run_verify_ui: bool = False,
     ) -> dict[str, Any]:
-        return run_command_gate(
+        metrics = run_command_gate(
             project,
             run_scripts=run_scripts,
             allowed_paths=allowed_paths,
@@ -1059,6 +1087,101 @@ class OrchestratorEngine:
             enable_related_pregate=bool(self.cfg.guardrails.fast_related_test_pregate),
             targeted_related_only_paths=targeted_related_only_paths,
         )
+        # Optional on-demand real-browser Playwright smoke verification (ONLY for UI/fullstack/visual-parity slices)
+        if (
+            run_scripts
+            and run_verify_ui
+            and metrics.get("hard_gates_passed")
+            and should_run_verify_profile(project.verify_profile, role=role, playbook=playbook)
+        ):
+            vres = run_playwright_verify_probe(
+                project.verify_profile,
+                project.repo_path,
+                self.store.project_dir(project.id) / "verify_artifacts",
+                role=role,
+                playbook=playbook,
+            )
+            metrics.setdefault("details", {})["verify_e2e"] = vres
+            metrics.setdefault("summary", {})["verify_e2e_passed"] = bool(vres.get("passed"))
+            if vres.get("ran") and not vres.get("passed"):
+                metrics["hard_gates_passed"] = False
+                metrics.setdefault("hard_gate_blockers", []).append(vres.get("summary") or "Playwright UI verification failed")
+        return metrics
+
+    @staticmethod
+    def _effective_merge_mode(project: ProjectConfig, batch: BatchItem | None = None) -> str:
+        if batch is not None and getattr(batch, "merge_mode", "inherit") in ("auto", "supervised"):
+            return str(batch.merge_mode)
+        pm = str(getattr(project, "merge_mode", "auto") or "auto").strip().lower()
+        return "supervised" if pm == "supervised" else "auto"
+
+    def _render_worker_brain_section(
+        self,
+        project: ProjectConfig,
+        *,
+        allowed_paths: list[str] | None = None,
+        slice_hint: str = "",
+    ) -> str:
+        if not bool(getattr(project, "brain_enabled", True)):
+            return ""
+        return render_brain_prompt_section(
+            self.store.project_dir(project.id),
+            allowed_paths=allowed_paths,
+            slice_hint=slice_hint,
+        )
+
+    def _record_supervised_approval(
+        self,
+        project: ProjectConfig,
+        *,
+        round_num: int,
+        batch: BatchItem | None,
+        sup_info: dict[str, Any],
+        worker_name: str,
+        auditor_name: str,
+        verdict_obj: AuditorVerdict,
+        metrics_after: dict[str, Any],
+    ) -> dict[str, Any]:
+        bid = batch.id if batch is not None else ""
+        apr_id = f"apr-r{round_num}-{bid.lower() or 'main'}"
+        item = {
+            "id": apr_id,
+            "project_id": project.id,
+            "project_name": project.name,
+            "round_id": round_num,
+            "batch_id": bid,
+            "title": (batch.title if batch is not None else f"Round #{round_num} 变更"),
+            "branch_name": sup_info.get("branch_name", ""),
+            "base_head": sup_info.get("base_head", ""),
+            "head_commit": sup_info.get("head_commit", ""),
+            "shortstat": sup_info.get("shortstat", ""),
+            "files_changed": list(sup_info.get("files_changed") or []),
+            "worker_harness": worker_name,
+            "auditor_harness": auditor_name,
+            "auditor_reason": (verdict_obj.reason or "")[:360],
+            "test_evidence": dict((metrics_after.get("summary") or {}).get("command_test_evidence") or {}),
+            "created_at": now_iso(),
+        }
+        items = [x for x in self.store.load_pending_approvals(project.id) if x.get("id") != apr_id and (not bid or x.get("batch_id") != bid)]
+        items.append(item)
+        self.store.save_pending_approvals(project.id, items)
+        append_decision_tsv_row(
+            self.store.project_dir(project.id),
+            phase=bid or f"round_{round_num}",
+            decision=f"R{round_num} supervised branch held for human approval ({sup_info.get('branch_name', '')})",
+            why=sup_info.get("shortstat") or verdict_obj.reason[:140],
+            evidence=str(sup_info.get("head_commit") or "")[:10],
+            result="awaiting_approval",
+        )
+        self._emit_project_event(
+            project.id,
+            "awaiting_approval",
+            f"R{round_num} {bid or ''} 待人工审批合入主干".strip(),
+            summary=f"硬门禁与异构裁判已通过（{sup_info.get('shortstat') or '分支已就绪'}），请前往「需你介入」收件箱一键批准合入或退回。",
+            severity="warn",
+            data={"approval_id": apr_id, "batch_id": bid, "branch_name": sup_info.get("branch_name", "")},
+        )
+        return item
 
     def _compute_progress(
         self, project: ProjectConfig, prev: dict[str, Any] | None, curr: dict[str, Any]
@@ -1733,6 +1856,11 @@ class OrchestratorEngine:
         # Build stateless Worker prompt (referencing the execution repo path)
         prompts_dir = self.store.prompts_dir(project_id)
         logs_dir = self.store.logs_dir(project_id)
+        brain_sec = self._render_worker_brain_section(
+            project,
+            allowed_paths=(active_batch.allowed_paths if active_batch is not None else None),
+            slice_hint=st.next_slice,
+        )
         worker_prompt = build_worker_prompt(
             exec_project,
             st,
@@ -1743,6 +1871,7 @@ class OrchestratorEngine:
             allowed_paths=(active_batch.allowed_paths if active_batch is not None else None),
             playbook=(active_batch.playbook if active_batch is not None else ""),
             auto_resumed_patch_info=resumed_patch_info,
+            brain_section=brain_sec,
         )
         worker_prompt_file = prompts_dir / f"round_{round_num}_worker.md"
         atomic_write_text(worker_prompt_file, worker_prompt)
@@ -1920,6 +2049,9 @@ class OrchestratorEngine:
             head_before=head_before,
             ignore_untracked=untracked_before,
             verified_clean_base=bool(metrics_before.get("hard_gates_passed")),
+            role=resolved_role,
+            playbook=(active_batch.playbook if active_batch is not None else project.default_playbook),
+            run_verify_ui=True,
         )
         git_after = metrics_after.get("git") or {}
         sum_after = metrics_after.get("summary") or {}
@@ -2107,7 +2239,8 @@ class OrchestratorEngine:
         )
         st.review_reject_history = updated_rej_hist
 
-        # 6.5 Transactional worktree commit/rollback decision (protects main branch from broken/dirty rounds)
+        # 6.5 Transactional worktree commit/rollback/supervised-hold decision (protects main branch from broken/dirty rounds)
+        awaiting_supervised_approval = False
         if wt is not None and wt.active:
             wt_dirty = int(git_after.get("tracked_dirty_count", 0))
             has_new_commit = bool(head_after and head_before and head_after != head_before)
@@ -2119,20 +2252,40 @@ class OrchestratorEngine:
                 and wt_dirty == 0
             )
             if eligible_to_merge:
-                merged_ok, merge_msg = wt.merge_into_main()
-                if merged_ok:
-                    worktree_merged = True
-                    st.last_patch_file = ""
-                    st.last_patch_base_head = ""
-                    st.review_reject_history = []
+                if self._effective_merge_mode(project, active_batch) == "supervised":
+                    sup_info = wt.prepare_supervised_branch()
+                    if sup_info:
+                        awaiting_supervised_approval = True
+                        self._record_supervised_approval(
+                            project,
+                            round_num=round_num,
+                            batch=active_batch,
+                            sup_info=sup_info,
+                            worker_name=worker_name,
+                            auditor_name=auditor_name or "",
+                            verdict_obj=verdict_obj,
+                            metrics_after=metrics_after,
+                        )
+                        st.last_patch_file = ""
+                        st.last_patch_base_head = ""
+                        st.review_reject_history = []
+                        short_head_after = short_head_before
+                        verdict_obj.reason = "[Supervised 待人工审批合入] " + verdict_obj.reason
                 else:
-                    patch_p = wt.export_patch(exclude_paths=project.protected_paths)
-                    st.last_patch_file = patch_p
-                    st.last_patch_base_head = wt.base_head if patch_p else ""
-                    short_head_after = short_head_before
-                    verdict_obj.verdict = "correct"
-                    verdict_obj.reason = f"[Worktree Merge Failed: {merge_msg}] " + verdict_obj.reason
-                    progress_made = False
+                    merged_ok, merge_msg = wt.merge_into_main()
+                    if merged_ok:
+                        worktree_merged = True
+                        st.last_patch_file = ""
+                        st.last_patch_base_head = ""
+                        st.review_reject_history = []
+                    else:
+                        patch_p = wt.export_patch(exclude_paths=project.protected_paths)
+                        st.last_patch_file = patch_p
+                        st.last_patch_base_head = wt.base_head if patch_p else ""
+                        short_head_after = short_head_before
+                        verdict_obj.verdict = "correct"
+                        verdict_obj.reason = f"[Worktree Merge Failed: {merge_msg}] " + verdict_obj.reason
+                        progress_made = False
             else:
                 patch_p = wt.export_patch(exclude_paths=project.protected_paths)
                 st.last_patch_file = patch_p
@@ -2144,6 +2297,17 @@ class OrchestratorEngine:
                         f"R{round_num} 阻塞补丁命中敏感模式，已跳过落盘",
                         summary="检测到私钥或不可安全脱敏凭据，拒绝将未脱敏补丁写入磁盘。",
                         severity="warn",
+                    )
+                if bool(getattr(project, "brain_enabled", True)):
+                    auto_record_round_gotcha(
+                        self.store.project_dir(project_id),
+                        round_id=round_num,
+                        batch_id=(active_batch.id if active_batch is not None else ""),
+                        allowed_paths=batch_allowed,
+                        blockers=list(metrics_after.get("hard_gate_blockers") or []),
+                        regressions=regressions,
+                        correction_prompt=verdict_obj.correction_prompt,
+                        reason=verdict_obj.reason,
                     )
                 short_head_after = short_head_before
                 if has_new_commit or wt_dirty > 0:
@@ -2165,7 +2329,7 @@ class OrchestratorEngine:
         )
 
         # 8. Escalation & circuit breaker
-        if progress_made and not regressions and (not wt_used or worktree_merged):
+        if awaiting_supervised_approval or (progress_made and not regressions and (not wt_used or worktree_merged)):
             st.consecutive_no_progress = 0
             st.pending_escalation = False
         else:
@@ -2194,7 +2358,14 @@ class OrchestratorEngine:
             b_list, _ = load_batches(project, self.store.project_dir(project_id))
             for b in b_list:
                 if b.id == active_batch.id:
-                    if bool(metrics_after.get("hard_gates_passed")) and not regressions and verdict_obj.verdict in ("continue", "done") and (not wt_used or worktree_merged):
+                    if awaiting_supervised_approval:
+                        b.status = "awaiting_approval"
+                        b.last_error = ""
+                        b.last_patch_file = ""
+                        b.last_patch_base_head = ""
+                        b.consecutive_failures = 0
+                        b.review_reject_history = []
+                    elif bool(metrics_after.get("hard_gates_passed")) and not regressions and verdict_obj.verdict in ("continue", "done") and (not wt_used or worktree_merged):
                         if self._is_batch_unchecked_in_progress(project, b.id):
                             b.status = "pending"
                             b.last_commit = short_head_after
@@ -2567,6 +2738,11 @@ class OrchestratorEngine:
 
             prompts_dir = self.store.prompts_dir(project_id)
             logs_dir = self.store.logs_dir(project_id)
+            lane_brain_sec = self._render_worker_brain_section(
+                project,
+                allowed_paths=batch.allowed_paths,
+                slice_hint=lane_state.next_slice,
+            )
             worker_prompt = build_worker_prompt(
                 exec_project,
                 lane_state,
@@ -2577,6 +2753,7 @@ class OrchestratorEngine:
                 allowed_paths=batch.allowed_paths,
                 playbook=batch.playbook,
                 auto_resumed_patch_info=resumed_patch_info,
+                brain_section=lane_brain_sec,
             )
             worker_prompt_file = prompts_dir / f"round_{round_num}_worker.md"
             atomic_write_text(worker_prompt_file, worker_prompt)
@@ -2802,6 +2979,9 @@ class OrchestratorEngine:
                     head_before=head_before,
                     ignore_untracked=untracked_before,
                     verified_clean_base=(cached_g1 is not None),
+                    role=resolved_role,
+                    playbook=batch.playbook,
+                    run_verify_ui=True,
                 )
             git_after = metrics_after.get("git") or {}
             sum_after = metrics_after.get("summary") or {}
@@ -3014,6 +3194,7 @@ class OrchestratorEngine:
             merge_failure_reason = ""
             trunk_churn_deferred = False
             rebase_skip_note = ""
+            awaiting_supervised_approval = False
             if eligible_to_merge:
                 max_merge_attempts = 3
                 for merge_attempt in range(max_merge_attempts):
@@ -3072,6 +3253,24 @@ class OrchestratorEngine:
                             break
                         metrics_after = metrics_rebase
 
+                    # Supervised autonomy mode (Noodle-inspired): hold verified branch for human sign-off instead of auto ff-merge
+                    if self._effective_merge_mode(project, batch) == "supervised":
+                        sup_info = wt.prepare_supervised_branch()
+                        if sup_info:
+                            awaiting_supervised_approval = True
+                            with self._project_merge_lock(project_id):
+                                self._record_supervised_approval(
+                                    project,
+                                    round_num=round_num,
+                                    batch=batch,
+                                    sup_info=sup_info,
+                                    worker_name=worker_name,
+                                    auditor_name=auditor_name or "",
+                                    verdict_obj=verdict_obj,
+                                    metrics_after=metrics_after,
+                                )
+                            break
+
                     # Short <50ms atomic CAS fast-forward inside `_project_merge_lock`
                     retry_cas = False
                     with self._project_merge_lock(project_id):
@@ -3092,7 +3291,18 @@ class OrchestratorEngine:
                     if worktree_merged or not retry_cas:
                         break
 
-            exported_patch = "" if worktree_merged else wt.export_patch(exclude_paths=project.protected_paths)
+            exported_patch = "" if (worktree_merged or awaiting_supervised_approval) else wt.export_patch(exclude_paths=project.protected_paths)
+            if not worktree_merged and not awaiting_supervised_approval and bool(getattr(project, "brain_enabled", True)):
+                auto_record_round_gotcha(
+                    self.store.project_dir(project_id),
+                    round_id=round_num,
+                    batch_id=batch.id,
+                    allowed_paths=batch.allowed_paths,
+                    blockers=list(metrics_after.get("hard_gate_blockers") or []),
+                    regressions=regressions,
+                    correction_prompt=verdict_obj.correction_prompt,
+                    reason=merge_failure_reason or verdict_obj.reason,
+                )
             if not worktree_merged and (wt.last_patch_meta or {}).get("skipped_sensitive"):
                 self._emit_project_event(
                     project_id,
@@ -3127,7 +3337,15 @@ class OrchestratorEngine:
                 b_list, _ = load_batches(project, self.store.project_dir(project_id))
                 for b in b_list:
                     if b.id == batch.id:
-                        if worktree_merged:
+                        if awaiting_supervised_approval:
+                            b.status = "awaiting_approval"
+                            b.last_error = ""
+                            b.last_patch_file = ""
+                            b.last_patch_base_head = ""
+                            b.escalate_to = ""
+                            b.consecutive_failures = 0
+                            b.review_reject_history = []
+                        elif worktree_merged:
                             if self._is_batch_unchecked_in_progress(project, b.id):
                                 b.status = "pending"
                                 b.last_commit = short_head_after
@@ -5051,7 +5269,25 @@ class OrchestratorEngine:
             p_active_cnt = len(lanes_raw) if lanes_raw else (1 if pst.status == "running" else 0)
             global_active_lanes += p_active_cnt
             p_blocked_batches = [b for b in b_items if b.status == "blocked"]
+            p_pending_approvals = self.store.load_pending_approvals(pid)
             p_needs_you_cnt = 0
+            for apr in p_pending_approvals:
+                p_needs_you_cnt += 1
+                global_needs_you_items.append(
+                    {
+                        "project_id": pid,
+                        "project_name": pcfg.name,
+                        "kind": "pending_approval",
+                        "approval_id": apr.get("id", ""),
+                        "batch_id": apr.get("batch_id", ""),
+                        "title": apr.get("title") or f"待审批合入 · {apr.get('branch_name', '')}",
+                        "reason": apr.get("auditor_reason") or "已通过 0-Token 硬门禁与异构裁判，等待人工审批合入主干",
+                        "branch_name": apr.get("branch_name", ""),
+                        "shortstat": apr.get("shortstat", ""),
+                        "files_changed": list(apr.get("files_changed") or [])[:12],
+                        "can_arena": False,
+                    }
+                )
             for bb in p_blocked_batches:
                 p_needs_you_cnt += 1
                 global_needs_you_items.append(
@@ -5092,6 +5328,7 @@ class OrchestratorEngine:
                 "needs_you_count": p_needs_you_cnt,
                 "active_lanes_count": p_active_cnt,
             }
+            p_brain = load_brain_snapshot(self.store.project_dir(pid))
             projects_out.append(
                 {
                     "config": {
@@ -5105,6 +5342,15 @@ class OrchestratorEngine:
                         "forbidden_patterns_count": len(pcfg.forbidden_patterns),
                         "pstack_discipline": bool(pcfg.pstack_discipline),
                         "default_playbook": pcfg.default_playbook,
+                        "merge_mode": str(getattr(pcfg, "merge_mode", "auto") or "auto"),
+                        "brain_enabled": bool(getattr(pcfg, "brain_enabled", True)),
+                        "verify_profile": {
+                            "enabled": bool(pcfg.verify_profile.enabled),
+                            "base_url": pcfg.verify_profile.base_url,
+                            "routes": list(pcfg.verify_profile.routes),
+                            "roles": list(pcfg.verify_profile.roles),
+                            "feature_map_file": pcfg.verify_profile.feature_map_file,
+                        },
                         "mode": rpol.mode,
                         "strict_heterogeneous": rpol.strict_heterogeneous,
                         "primary_worker": rpol.primary_worker,
@@ -5136,6 +5382,13 @@ class OrchestratorEngine:
                     "batches": batches_sum,
                     "live_activity": self._collect_live_activity(pcfg, pst),
                     "kpis": p_kpis,
+                    "pending_approvals": p_pending_approvals,
+                    "brain_summary": {
+                        "gotchas_count": p_brain["gotchas_count"],
+                        "invariants_count": p_brain["invariants_count"],
+                        "has_architecture": p_brain["has_architecture"],
+                        "brain_dir": p_brain["brain_dir"],
+                    },
                     "harness_token_stats": proj_token_stats,
                     "recent_runs": runs,
                     "total_runs_count": total_runs_count,
@@ -5183,6 +5436,7 @@ class OrchestratorEngine:
             },
             "zcode_pool": zpool_summary,
             "pstack_info": detect_local_pstack(),
+            "bombadil_info": detect_bombadil_cli(),
             "playbooks": list_playbooks_metadata(),
             "projects": projects_out,
             "milestones": self.cfg.milestones,
@@ -5471,10 +5725,12 @@ class OrchestratorEngine:
                 for b in items:
                     if b.id == batch_id:
                         found = True
-                        if updates.get("status") in ("pending", "running", "done", "blocked"):
+                        if updates.get("status") in ("pending", "running", "awaiting_approval", "done", "blocked"):
                             b.status = str(updates["status"])
                         if updates.get("role") in ("backend", "frontend", "fullstack"):
                             b.role = str(updates["role"])
+                        if updates.get("merge_mode") in ("inherit", "auto", "supervised"):
+                            b.merge_mode = str(updates["merge_mode"])
                         if updates.get("title") is not None:
                             b.title = str(updates["title"]).strip() or b.title
                         if updates.get("goal") is not None:
@@ -5646,14 +5902,17 @@ class OrchestratorEngine:
             self.store.save_project_state(pst)
         return {"project_id": project_id, "batch_id": batch_id, "strategy": strat}
 
-    def run_interrogate_audit(self, project_id: str, scope_ref: str = "") -> dict[str, Any]:
-        """Run multi-model adversarial prove-by-run interrogation in disposable cloned worktrees (`pstack` `interrogate`).
-
-        - Clones an isolated temporary worktree off current HEAD so main repo is 100% untouched.
-        - Runs up to 2 distinct frontier harnesses to hunt for behavioral bugs with concrete `repro_command`s.
-        - Deterministically re-executes every candidate `repro_command` in a clean verification worktree:
-          ONLY findings whose command deterministically fails (non-zero exit code) survive!
-        """
+    def run_interrogate_audit(
+        self,
+        project_id: str,
+        scope_ref: str = "",
+        *,
+        mode: str = "adversarial",
+        url: str = "",
+        duration_seconds: int = 45,
+        spec_file: str = "",
+    ) -> dict[str, Any]:
+        """Run multi-model adversarial prove-by-run interrogation OR Bombadil autonomous UI fuzzing (v1.11.0)."""
         import json as _json
         import subprocess as _sp
 
@@ -5661,6 +5920,40 @@ class OrchestratorEngine:
 
         project = self._get_project(project_id)
         p_dir = self.store.project_dir(project_id)
+
+        if str(mode or "adversarial").strip().lower() == "bombadil_fuzz":
+            target_url = str(url or "").strip() or str(project.verify_profile.base_url or "").strip()
+            fuzz_res = run_bombadil_ui_fuzz(
+                url=target_url,
+                repo_path=project.repo_path,
+                state_project_dir=p_dir,
+                duration_seconds=duration_seconds,
+                spec_file=spec_file,
+            )
+            atomic_write_text(p_dir / "interrogate_latest.json", _json.dumps(fuzz_res, ensure_ascii=False, indent=2))
+            if bool(getattr(project, "brain_enabled", True)):
+                for vf in (fuzz_res.get("verified_findings") or [])[:3]:
+                    try:
+                        append_brain_entry(
+                            p_dir,
+                            category="gotcha",
+                            title=str(vf.get("title") or "Bombadil UI 属性违例"),
+                            body=str(vf.get("verified_output") or "")[:600],
+                            paths=[],
+                            tags=["bombadil", "ui-fuzz"],
+                            source="interrogate_bombadil",
+                        )
+                    except ValueError:
+                        pass
+            self._emit_project_event(
+                project_id,
+                "interrogate_bombadil",
+                f"Bombadil UI 挑刺完成（捕获 {len(fuzz_res.get('verified_findings') or [])} 项违例）",
+                summary=str(fuzz_res.get("summary") or "")[:240],
+                severity="warn" if fuzz_res.get("verified_findings") else "info",
+            )
+            return fuzz_res
+
         arms = select_arena_arms(
             project,
             self.store.load_harnesses(),
@@ -5968,6 +6261,25 @@ class OrchestratorEngine:
         out["max_parallel_batches"] = max(1, min(6, int(pcfg.max_parallel_batches or 1)))
         out["pstack_discipline"] = bool(pcfg.pstack_discipline)
         out["default_playbook"] = normalize_playbook(pcfg.default_playbook)
+        out["merge_mode"] = str(getattr(pcfg, "merge_mode", "auto") or "auto")
+        out["brain_enabled"] = bool(getattr(pcfg, "brain_enabled", True))
+        vp = getattr(pcfg, "verify_profile", None)
+        if vp is not None and (vp.enabled or vp.base_url or "verify_profile" in out):
+            out["verify_profile"] = {
+                "enabled": bool(vp.enabled),
+                "base_url": vp.base_url,
+                "start_command": list(vp.start_command),
+                "cwd": vp.cwd,
+                "routes": list(vp.routes),
+                "roles": list(vp.roles),
+                "feature_map_file": vp.feature_map_file,
+                "fail_on_console_error": bool(vp.fail_on_console_error),
+                "fail_on_page_error": bool(vp.fail_on_page_error),
+                "fail_on_http_5xx": bool(vp.fail_on_http_5xx),
+                "check_reload_roundtrip": bool(vp.check_reload_roundtrip),
+                "keep_artifacts_on_pass": bool(vp.keep_artifacts_on_pass),
+                "timeout_seconds": int(vp.timeout_seconds),
+            }
 
         mg = pcfg.metric_gate
         if mg.enabled or mg.command or "metric_gate" in out:
@@ -6158,6 +6470,45 @@ class OrchestratorEngine:
             else:
                 default_playbook = existing.default_playbook if existing else "auto"
 
+            if payload.get("merge_mode") is not None:
+                mm_clean = str(payload.get("merge_mode") or "auto").strip().lower()
+                merge_mode = "supervised" if mm_clean == "supervised" else "auto"
+            else:
+                merge_mode = existing.merge_mode if existing else "auto"
+
+            if payload.get("brain_enabled") is not None:
+                brain_enabled = bool(payload.get("brain_enabled"))
+            else:
+                brain_enabled = bool(existing.brain_enabled) if existing else True
+
+            if isinstance(payload.get("verify_profile"), dict):
+                vpr = payload["verify_profile"]
+                prev_vp = existing.verify_profile if existing else VerifyProfileConfig()
+                sc_raw = vpr.get("start_command")
+                if sc_raw is None:
+                    sc_list = list(prev_vp.start_command)
+                elif isinstance(sc_raw, list):
+                    sc_list = [str(x) for x in sc_raw if str(x).strip()]
+                else:
+                    sc_list = [x for x in str(sc_raw).split() if x]
+                verify_profile = VerifyProfileConfig(
+                    enabled=bool(vpr.get("enabled", prev_vp.enabled)),
+                    base_url=str(vpr.get("base_url", prev_vp.base_url) or "").strip(),
+                    start_command=sc_list,
+                    cwd=str(vpr.get("cwd", prev_vp.cwd) or "."),
+                    routes=[str(r).strip() for r in (vpr.get("routes") if vpr.get("routes") is not None else prev_vp.routes) if str(r).strip()] or ["/"],
+                    roles=[str(r).strip().lower() for r in (vpr.get("roles") if vpr.get("roles") is not None else prev_vp.roles) if str(r).strip()] or ["frontend", "fullstack"],
+                    feature_map_file=str(vpr.get("feature_map_file", prev_vp.feature_map_file) or "").strip(),
+                    fail_on_console_error=bool(vpr.get("fail_on_console_error", prev_vp.fail_on_console_error)),
+                    fail_on_page_error=bool(vpr.get("fail_on_page_error", prev_vp.fail_on_page_error)),
+                    fail_on_http_5xx=bool(vpr.get("fail_on_http_5xx", prev_vp.fail_on_http_5xx)),
+                    check_reload_roundtrip=bool(vpr.get("check_reload_roundtrip", prev_vp.check_reload_roundtrip)),
+                    keep_artifacts_on_pass=bool(vpr.get("keep_artifacts_on_pass", prev_vp.keep_artifacts_on_pass)),
+                    timeout_seconds=max(15, int(vpr.get("timeout_seconds", prev_vp.timeout_seconds) or 60)),
+                )
+            else:
+                verify_profile = existing.verify_profile if existing else VerifyProfileConfig()
+
             progress_label = progress_file or "PROGRESS.md"
             worker_rules = list(existing.worker_rules) if existing else [
                 "每轮只完成一个有界切片，跑通全部 0-Token 硬门禁后再创建本地 git commit（严禁 git push / amend / reset --hard）。",
@@ -6187,6 +6538,9 @@ class OrchestratorEngine:
                 existing.max_parallel_batches = max_parallel_batches
                 existing.pstack_discipline = pstack_discipline
                 existing.default_playbook = default_playbook
+                existing.merge_mode = merge_mode
+                existing.brain_enabled = brain_enabled
+                existing.verify_profile = verify_profile
                 pcfg = existing
             else:
                 pcfg = ProjectConfig(
@@ -6211,6 +6565,9 @@ class OrchestratorEngine:
                     metric_gate=MetricGateConfig(),
                     pstack_discipline=pstack_discipline,
                     default_playbook=default_playbook,
+                    merge_mode=merge_mode,
+                    brain_enabled=brain_enabled,
+                    verify_profile=verify_profile,
                 )
             self.cfg.projects[raw_id] = pcfg
 
@@ -6246,6 +6603,9 @@ class OrchestratorEngine:
                 "max_parallel_batches": int(pcfg.max_parallel_batches or 1),
                 "pstack_discipline": bool(pcfg.pstack_discipline),
                 "default_playbook": pcfg.default_playbook,
+                "merge_mode": pcfg.merge_mode,
+                "brain_enabled": bool(pcfg.brain_enabled),
+                "verify_profile_enabled": bool(pcfg.verify_profile.enabled),
                 "fallback_worker": pcfg.routing.fallback_worker.harness,
                 "config_path": str(cfg_file),
             }
@@ -6357,14 +6717,226 @@ class OrchestratorEngine:
             "started": started,
         }
 
+    def get_project_brain(self, project_id: str) -> dict[str, Any]:
+        self._get_project(project_id)
+        return load_brain_snapshot(self.store.project_dir(project_id))
+
+    def add_project_brain_entry(
+        self,
+        project_id: str,
+        *,
+        category: str = "gotcha",
+        title: str,
+        body: str,
+        paths: list[str] | None = None,
+        tags: list[str] | None = None,
+        source: str = "manual",
+    ) -> dict[str, Any]:
+        self._get_project(project_id)
+        entry = append_brain_entry(
+            self.store.project_dir(project_id),
+            category=category,
+            title=title,
+            body=body,
+            paths=paths,
+            tags=tags,
+            source=source,
+        )
+        self._bump_overview_rev()
+        return {"entry": entry.to_dict(), "brain": load_brain_snapshot(self.store.project_dir(project_id))}
+
+    def delete_project_brain_entry(self, project_id: str, entry_id: str) -> dict[str, Any]:
+        self._get_project(project_id)
+        deleted = delete_brain_entry(self.store.project_dir(project_id), entry_id)
+        if not deleted:
+            raise KeyError(f"Brain entry not found: {entry_id}")
+        self._bump_overview_rev()
+        return {"deleted": entry_id, "brain": load_brain_snapshot(self.store.project_dir(project_id))}
+
+    def run_project_codebase_survey(self, project_id: str) -> dict[str, Any]:
+        project = self._get_project(project_id)
+        survey = generate_codebase_survey(project.repo_path, self.store.project_dir(project_id), write_to_brain=True)
+        self._bump_overview_rev()
+        return survey
+
+    def run_project_verify_ui(
+        self,
+        project_id: str,
+        *,
+        force: bool = True,
+        keep_screenshots: bool = False,
+        role: str = "frontend",
+        playbook: str = "",
+    ) -> dict[str, Any]:
+        project = self._get_project(project_id)
+        prof = project.verify_profile
+        if keep_screenshots and prof is not None:
+            prof = VerifyProfileConfig(
+                enabled=prof.enabled,
+                base_url=prof.base_url,
+                start_command=list(prof.start_command),
+                cwd=prof.cwd,
+                routes=list(prof.routes),
+                roles=list(prof.roles),
+                feature_map_file=prof.feature_map_file,
+                fail_on_console_error=prof.fail_on_console_error,
+                fail_on_page_error=prof.fail_on_page_error,
+                fail_on_http_5xx=prof.fail_on_http_5xx,
+                check_reload_roundtrip=prof.check_reload_roundtrip,
+                keep_artifacts_on_pass=True,
+                timeout_seconds=prof.timeout_seconds,
+            )
+        vres = run_playwright_verify_probe(
+            prof,
+            project.repo_path,
+            self.store.project_dir(project_id) / "verify_artifacts",
+            role=role,
+            playbook=playbook,
+            force=force,
+        )
+        self._emit_project_event(
+            project_id,
+            "verify_ui",
+            f"Playwright 真机验证{'通过' if vres.get('passed') else '失败'}",
+            summary=str(vres.get("summary") or "")[:240],
+            severity="success" if vres.get("passed") else "error",
+            data={"screenshots": vres.get("screenshots") or []},
+        )
+        return vres
+
+    def approve_pending_merge(self, project_id: str, approval_id: str) -> dict[str, Any]:
+        """Approve and merge a supervised worktree branch into main_repo (Noodle supervised autonomy mode)."""
+        with self._project_merge_lock(project_id):
+            project = self._get_project(project_id)
+            approvals = self.store.load_pending_approvals(project_id)
+            target = next((a for a in approvals if a.get("id") == approval_id), None)
+            if target is None:
+                raise KeyError(f"Pending approval not found: {approval_id}")
+            br = str(target.get("branch_name") or "").strip()
+            ok, head_or_err = merge_supervised_branch(project.repo_path, br)
+            if not ok:
+                raise RuntimeError(f"批准合入失败: {head_or_err}")
+            short_head = head_or_err[:10]
+            remaining = [a for a in approvals if a.get("id") != approval_id]
+            self.store.save_pending_approvals(project_id, remaining)
+
+            bid = str(target.get("batch_id") or "").strip()
+            if bid:
+                p_dir = self.store.project_dir(project_id)
+                b_list, _ = load_batches(project, p_dir)
+                for b in b_list:
+                    if b.id == bid:
+                        b.status = "done"
+                        b.last_commit = short_head
+                        b.last_error = ""
+                        b.consecutive_failures = 0
+                        b.failure_history = []
+                        b.review_reject_history = []
+                        break
+                save_batches(project, p_dir, b_list)
+                pst = self.store.load_project_state(project)
+                pst.last_head = short_head
+                if all(b.status == "done" for b in b_list):
+                    pst.status = "done"
+                elif pst.status == "paused":
+                    pst.status = "idle"
+                self.store.save_project_state(pst)
+            else:
+                pst = self.store.load_project_state(project)
+                pst.last_head = short_head
+                if pst.status == "paused":
+                    pst.status = "idle"
+                self.store.save_project_state(pst)
+
+            append_decision_tsv_row(
+                self.store.project_dir(project_id),
+                phase=bid or approval_id,
+                decision=f"Human approved supervised branch {br}",
+                why=target.get("shortstat") or "Manual sign-off",
+                evidence=f"commit {short_head}",
+                result="human_approved_merge",
+            )
+            self._emit_project_event(
+                project_id,
+                "approval_merged",
+                f"人工批准合入成功 ({bid or br} @ {short_head})",
+                summary=f"分支 {br} 已安全合入主干并清理临时分支。",
+                severity="success",
+                data={"approval_id": approval_id, "batch_id": bid, "head": short_head},
+            )
+            self._bump_overview_rev()
+            return {"approved": True, "approval_id": approval_id, "batch_id": bid, "head": short_head}
+
+    def reject_pending_merge(self, project_id: str, approval_id: str, *, steering: str = "") -> dict[str, Any]:
+        """Reject a supervised worktree branch, clean it up, and re-queue the batch with human feedback."""
+        with self._project_merge_lock(project_id):
+            project = self._get_project(project_id)
+            approvals = self.store.load_pending_approvals(project_id)
+            target = next((a for a in approvals if a.get("id") == approval_id), None)
+            if target is None:
+                raise KeyError(f"Pending approval not found: {approval_id}")
+            br = str(target.get("branch_name") or "").strip()
+            discard_supervised_branch(project.repo_path, br)
+            remaining = [a for a in approvals if a.get("id") != approval_id]
+            self.store.save_pending_approvals(project_id, remaining)
+
+            bid = str(target.get("batch_id") or "").strip()
+            note = steering.strip() or "人工审批退回，请按最新要求修订后重新提交"
+            if bid:
+                p_dir = self.store.project_dir(project_id)
+                b_list, _ = load_batches(project, p_dir)
+                for b in b_list:
+                    if b.id == bid:
+                        b.status = "pending"
+                        b.last_error = note
+                        break
+                save_batches(project, p_dir, b_list)
+            pst = self.store.load_project_state(project)
+            pst.manual_steering = note
+            if pst.status == "paused":
+                pst.status = "idle"
+            self.store.save_project_state(pst)
+            if bool(getattr(project, "brain_enabled", True)) and steering.strip():
+                try:
+                    append_brain_entry(
+                        self.store.project_dir(project_id),
+                        category="gotcha",
+                        title=f"[人工审退] {bid or approval_id}",
+                        body=steering.strip()[:500],
+                        paths=list(target.get("files_changed") or [])[:8],
+                        tags=["human-review", "supervised"],
+                        source=f"reject_{approval_id}",
+                    )
+                except ValueError:
+                    pass
+            append_decision_tsv_row(
+                self.store.project_dir(project_id),
+                phase=bid or approval_id,
+                decision=f"Human rejected supervised branch {br}",
+                why=note[:160],
+                evidence=approval_id,
+                result="human_rejected_merge",
+            )
+            self._emit_project_event(
+                project_id,
+                "approval_rejected",
+                f"人工审批已退回 ({bid or br})",
+                summary=note[:220],
+                severity="warn",
+                data={"approval_id": approval_id, "batch_id": bid},
+            )
+            self._bump_overview_rev()
+            return {"rejected": True, "approval_id": approval_id, "batch_id": bid}
+
     def synthesize_factory_blueprint(
         self,
         *,
         prompt: str,
         repo_path: str = "",
         project_id: str = "",
+        decompose_batches: bool = True,
     ) -> dict[str, Any]:
-        """0-Token deterministic natural-language Factory Blueprint synthesizer (v1.9.0 Software Factory Wizard)."""
+        """0-Token deterministic natural-language Factory Blueprint + Codebase Survey + Auto-DAG Decomposer (v1.11.0)."""
         raw_prompt = str(prompt or "").strip()
         if not raw_prompt:
             raise ValueError("请输入一句话任务目标")
@@ -6373,8 +6945,11 @@ class OrchestratorEngine:
         repo_dir = Path(repo_clean).expanduser().resolve() if repo_clean else None
         repo_exists = bool(repo_dir and repo_dir.is_dir())
 
-        # 1. Infer pstack playbook from natural language prompt
+        # 1. Infer pstack playbook & merge_mode (`auto` vs `supervised`) from natural language prompt
         playbook = resolve_effective_playbook("auto", "auto", raw_prompt)
+        merge_mode = "supervised" if any(
+            k in raw_prompt.lower() for k in ("supervised", "人工审批", "先审后合", "审批合入", "手动批准", "review before merge")
+        ) else "auto"
 
         # 2. Extract optional daily cutoff time (e.g. "07:30", "明早7:30", "明早 8点", "by morning")
         cutoff_time = ""
@@ -6398,9 +6973,12 @@ class OrchestratorEngine:
         elif any(k in raw_prompt.lower() for k in ("串行", "单路", "serial", "1 lane")):
             max_parallel = 1
 
-        # 4. Auto-detect repository preset & real hard gates when repo_path exists
+        # 4. Auto-detect repository preset, real hard gates, Codebase Survey & Work-Conserving DAG batches
         preset = "generic_git"
         gate_cmds_out: list[dict[str, Any]] = []
+        survey: dict[str, Any] | None = None
+        suggested_batches: list[dict[str, Any]] = []
+        suggested_dag_diag: dict[str, Any] = {}
         if repo_exists and repo_dir is not None:
             has_py = any((repo_dir / f).exists() for f in ("pyproject.toml", "requirements.txt", "setup.py")) or (repo_dir / "backend").is_dir()
             has_node = (repo_dir / "package.json").is_file() or (repo_dir / "frontend" / "package.json").is_file()
@@ -6411,7 +6989,6 @@ class OrchestratorEngine:
             elif has_node:
                 preset = "node_vite"
             g_objs, _ = self._preset_gates_and_rules(preset, repo_dir)
-            # Also inspect package.json scripts to enrich Node/Vitest gates cleanly
             pkg_file = (repo_dir / "package.json") if (repo_dir / "package.json").is_file() else (repo_dir / "frontend" / "package.json")
             if pkg_file.is_file():
                 try:
@@ -6429,6 +7006,54 @@ class OrchestratorEngine:
                 {"name": gc.name, "command": list(gc.command), "cwd": gc.cwd, "timeout_seconds": gc.timeout_seconds, "required": gc.required}
                 for gc in g_objs
             ]
+            try:
+                survey = generate_codebase_survey(repo_dir, write_to_brain=False)
+            except Exception:
+                survey = None
+
+            if decompose_batches and survey and survey.get("modules"):
+                code_mods = [
+                    m for m in survey["modules"]
+                    if m["path"].lower() not in ("tests", "test", "__tests__", "docs", "scripts")
+                    and not m["path"].lower().startswith("tests/")
+                ]
+                picked_mods = code_mods[:4]
+                dep_ids: list[str] = []
+                for idx, mod in enumerate(picked_mods, 1):
+                    bid = f"F-{idx:02d}"
+                    dep_ids.append(bid)
+                    m_role = "frontend" if mod.get("role") == "frontend" else "backend"
+                    suggested_batches.append(
+                        {
+                            "id": bid,
+                            "title": f"[{m_role}] 推进 {mod['path']} 模块实现与单测",
+                            "module": mod["path"],
+                            "role": m_role,
+                            "goal": f"围绕工厂目标「{raw_prompt[:120]}」完成 `{mod['path']}/**` 下的改动与对应单测。",
+                            "allowed_paths": [f"{mod['path']}/**", "tests/**", "PROGRESS.md"],
+                            "depends_on": [],
+                            "priority": "high" if idx <= 2 else "normal",
+                            "playbook": playbook,
+                            "merge_mode": "inherit",
+                        }
+                    )
+                if suggested_batches:
+                    final_id = f"F-{len(suggested_batches) + 1:02d}"
+                    suggested_batches.append(
+                        {
+                            "id": final_id,
+                            "title": "[收口·总回归] 全量门禁与集成验证",
+                            "module": "integration-gate",
+                            "role": "backend",
+                            "goal": "核实全部前置子批目标闭环、零测试空跑拦截与全量单测构建通过，更新 PROGRESS.md。",
+                            "allowed_paths": ["tests/**", "PROGRESS.md"],
+                            "depends_on": dep_ids,
+                            "priority": "normal",
+                            "playbook": "tdd" if playbook == "bug-fix" else playbook,
+                            "merge_mode": "inherit",
+                        }
+                    )
+                    suggested_dag_diag = analyze_batch_dag([BatchItem.from_dict(x) for x in suggested_batches])
         else:
             gate_cmds_out = [
                 {"name": "git_repo_ok", "command": ["git", "rev-parse", "--is-inside-work-tree"], "cwd": ".", "timeout_seconds": 30, "required": True}
@@ -6463,6 +7088,8 @@ class OrchestratorEngine:
             "repo_exists": repo_exists,
             "preset": preset,
             "playbook": playbook,
+            "merge_mode": merge_mode,
+            "brain_enabled": True,
             "pstack_discipline": True,
             "cutoff_time": cutoff_time,
             "max_parallel_batches": max_parallel,
@@ -6479,16 +7106,24 @@ class OrchestratorEngine:
             "workflow": [
                 {"id": "pending", "label": "待办队列"},
                 {"id": "building", "label": "Worktree 沙箱执行"},
-                {"id": "proving", "label": "0-Token 硬门禁 & 异构裁判"},
-                {"id": "needs_you", "label": "需你介入"},
-                {"id": "merged", "label": "自动合入主干"},
+                {"id": "proving", "label": "0-Token 门禁 & 异构裁判"},
+                {"id": "needs_you", "label": "需你介入 / 审批合入" if merge_mode == "supervised" else "需你介入"},
+                {"id": "merged", "label": "审批合入主干" if merge_mode == "supervised" else "自动合入主干"},
             ],
             "gate_commands": gate_cmds_out,
+            "suggested_batches": suggested_batches,
+            "suggested_dag": suggested_dag_diag,
+            "survey_summary": {
+                "stack": survey.get("stack", []) if survey else [],
+                "total_source_files": survey.get("total_source_files", 0) if survey else 0,
+                "modules_count": len(survey.get("modules", [])) if survey else 0,
+                "entry_points": (survey.get("entry_points") or [])[:5] if survey else [],
+            },
             "checks_summary": [
-                f"0-Token 硬门禁：{len(gate_cmds_out)} 条确定性校验（{', '.join(g['name'] for g in gate_cmds_out[:3])}）",
-                f"pstack 剧本内核：默认 `{playbook}` + worker.md 铁律 + 裁判 No-Slop 审查",
-                f"异构防自审：后端 {bw}→{ba} · 前端 {fw}→{fa} · 备用 {fb}",
-                f"并发与收口：{max_parallel} 路独立 Worktree" + (f" · 到点 {cutoff_time} 优雅收口" if cutoff_time else " · 持续推进至收敛"),
+                f"0-Token 硬门禁：{len(gate_cmds_out)} 条确定性校验 + 零测试空跑阻断（{', '.join(g['name'] for g in gate_cmds_out[:3])}）",
+                f"合入策略：{'🛡 Supervised 先审后合入（通过门禁与裁判后由人工批准）' if merge_mode == 'supervised' else '⚡ Auto 全自动事务合入'}",
+                f"Project Brain：自动建档 `architecture.md` + 跨轮踩坑记忆精准召回",
+                f"异构防自审：后端 {bw}→{ba} · 前端 {fw}→{fa} · 备用 {fb} · 并发 {max_parallel} 路" + (f" · {cutoff_time} 收口" if cutoff_time else ""),
             ],
             "pstack_info": detect_local_pstack(),
         }

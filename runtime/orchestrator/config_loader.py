@@ -25,6 +25,7 @@ from .models import (
     RoutingPolicy,
     ServerConfig,
     StaticRuleConfig,
+    VerifyProfileConfig,
 )
 
 
@@ -453,6 +454,30 @@ def load_config(config_path: str | Path | None = None) -> OrchestratorConfig:
             max_par = 1
         max_par = max(1, min(6, max_par))
 
+        vp_raw = praw.get("verify_profile") or {}
+        vp_cmd_raw = vp_raw.get("start_command") or []
+        vp_cmd = [str(x) for x in vp_cmd_raw] if isinstance(vp_cmd_raw, list) else str(vp_cmd_raw).split()
+        vp_routes = [str(r).strip() for r in (vp_raw.get("routes") or ["/"]) if str(r).strip()] or ["/"]
+        vp_roles = [str(r).strip().lower() for r in (vp_raw.get("roles") or ["frontend", "fullstack"]) if str(r).strip()] or ["frontend", "fullstack"]
+        verify_profile = VerifyProfileConfig(
+            enabled=bool(vp_raw.get("enabled", False)),
+            base_url=str(vp_raw.get("base_url", "") or "").strip(),
+            start_command=vp_cmd,
+            cwd=str(vp_raw.get("cwd", ".") or "."),
+            routes=vp_routes,
+            roles=vp_roles,
+            feature_map_file=str(vp_raw.get("feature_map_file", "") or "").strip(),
+            fail_on_console_error=bool(vp_raw.get("fail_on_console_error", True)),
+            fail_on_page_error=bool(vp_raw.get("fail_on_page_error", True)),
+            fail_on_http_5xx=bool(vp_raw.get("fail_on_http_5xx", True)),
+            check_reload_roundtrip=bool(vp_raw.get("check_reload_roundtrip", True)),
+            keep_artifacts_on_pass=bool(vp_raw.get("keep_artifacts_on_pass", False)),
+            timeout_seconds=max(15, int(vp_raw.get("timeout_seconds", 60) or 60)),
+        )
+        mmode_raw = str(praw.get("merge_mode", "auto") or "auto").strip().lower()
+        if mmode_raw not in ("auto", "supervised"):
+            mmode_raw = "auto"
+
         projects[pid] = ProjectConfig(
             id=pid,
             name=str(praw.get("name", pid)),
@@ -479,6 +504,9 @@ def load_config(config_path: str | Path | None = None) -> OrchestratorConfig:
             metric_gate=metric_gate,
             pstack_discipline=bool(praw.get("pstack_discipline", True)),
             default_playbook=str(praw.get("default_playbook", "auto") or "auto").strip().lower(),
+            merge_mode=mmode_raw,
+            brain_enabled=bool(praw.get("brain_enabled", True)),
+            verify_profile=verify_profile,
         )
 
     schema_path = str((base_dir / "schemas" / "auditor_verdict.schema.json").resolve())

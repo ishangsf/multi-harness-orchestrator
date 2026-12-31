@@ -112,6 +112,25 @@ class MetricGateConfig:
 
 
 @dataclass
+class VerifyProfileConfig:
+    """Optional real-browser Playwright smoke & evidence verification profile for UI/fullstack slices (v1.11.0)."""
+
+    enabled: bool = False
+    base_url: str = ""
+    start_command: list[str] = field(default_factory=list)
+    cwd: str = "."
+    routes: list[str] = field(default_factory=lambda: ["/"])
+    roles: list[str] = field(default_factory=lambda: ["frontend", "fullstack"])
+    feature_map_file: str = ""
+    fail_on_console_error: bool = True
+    fail_on_page_error: bool = True
+    fail_on_http_5xx: bool = True
+    check_reload_roundtrip: bool = True
+    keep_artifacts_on_pass: bool = False
+    timeout_seconds: int = 60
+
+
+@dataclass
 class RoleSlotConfig:
     """Bind a logical role (backend/frontend worker or auditor) to any harness with optional model/effort override."""
 
@@ -131,7 +150,7 @@ class BatchItem:
     goal: str = ""
     allowed_paths: list[str] = field(default_factory=list)
     depends_on: list[str] = field(default_factory=list)
-    status: str = "pending"  # pending | running | done | blocked
+    status: str = "pending"  # pending | running | awaiting_approval | done | blocked
     priority: str = "normal"  # high | normal
     last_commit: str = ""
     last_error: str = ""
@@ -143,6 +162,7 @@ class BatchItem:
     review_reject_history: list[dict[str, Any]] = field(default_factory=list)
     strategy: str = "auto"  # auto | standard | arena_race | arena_best_of
     playbook: str = "auto"  # auto | feature | bug-fix | refactoring | perf-issue | visual-parity | tdd
+    merge_mode: str = "inherit"  # inherit | auto | supervised
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -155,11 +175,14 @@ class BatchItem:
         if role not in ("backend", "frontend", "fullstack"):
             role = "backend"
         status = str(data.get("status") or "pending").strip().lower()
-        if status not in ("pending", "running", "done", "blocked"):
+        if status not in ("pending", "running", "awaiting_approval", "done", "blocked"):
             status = "pending"
         strat = str(data.get("strategy") or "auto").strip().lower()
         if strat not in ("auto", "standard", "arena_race", "arena_best_of"):
             strat = "auto"
+        mmode = str(data.get("merge_mode") or "inherit").strip().lower()
+        if mmode not in ("inherit", "auto", "supervised"):
+            mmode = "inherit"
         raw_fh = data.get("failure_history") or []
         fh = [str(x).strip() for x in raw_fh if str(x).strip()][-4:] if isinstance(raw_fh, list) else []
         raw_rh = data.get("review_reject_history") or []
@@ -184,6 +207,7 @@ class BatchItem:
             review_reject_history=rh,
             strategy=strat,
             playbook=normalize_playbook(data.get("playbook")),
+            merge_mode=mmode,
         )
 
 
@@ -234,6 +258,9 @@ class ProjectConfig:
     metric_gate: MetricGateConfig = field(default_factory=MetricGateConfig)
     pstack_discipline: bool = True  # Inject distilled pstack worker charter, playbooks & No-Slop auditor lens
     default_playbook: str = "auto"  # auto | feature | bug-fix | refactoring | perf-issue | visual-parity | tdd
+    merge_mode: str = "auto"  # auto | supervised (Noodle-style human sign-off before ff-merge)
+    brain_enabled: bool = True  # Persistent Obsidian-compatible Project Brain (`state/<project>/brain/`)
+    verify_profile: VerifyProfileConfig = field(default_factory=VerifyProfileConfig)
 
 
 @dataclass

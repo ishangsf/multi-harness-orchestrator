@@ -1,8 +1,8 @@
 {
   "name": "multi-harness-orchestrator",
   "displayName": "Multi-Harness Orchestrator",
-  "version": "1.10.0",
-  "description": "零硬编码自包含多 Harness 异构并发与软件工厂编排器（v1.10.0）：新增零测试空跑阻断门禁（Maven Surefire/Node/Vitest/unittest/pytest/go/cargo）、P0/P1/P2 分级复核收敛与移动球门 R2 异构僵局仲裁、阻塞补丁脱敏落盘与自动 git apply --index 续修；完整继承两级软件工厂总览、5 列子批看板、并发微视窗、一句话 4 格蓝图向导、pstack 6 大剧本内核及主控 Agent 专属跟踪会话。",
+  "version": "1.11.0",
+  "description": "零硬编码自包含多 Harness 异构并发与软件工厂编排器（v1.11.0）：新增 Project Brain 持久 Markdown 记忆库与 0-Token 架构摸底、前端/全栈 Playwright 无头真机 UI 验收门禁、supervised 先审后合入模式与一句话自动拆批 Work-Conserving DAG、Interrogate Bombadil 自主 UI 属性 Fuzzing；完整继承零测试拦截、P0/P1/P2 收敛与 R2 异构仲裁、补丁自动续修、5 列看板及 pstack 6 大剧本内核。",
   "author": {
     "name": "ishangsf",
     "url": "https://github.com/ishangsf"

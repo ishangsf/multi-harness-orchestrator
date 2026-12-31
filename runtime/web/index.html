@@ -1533,7 +1533,7 @@
       <div class="brand">
         <div class="brand-icon">M</div>
         <div>
-          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.10.0</span></h1>
+          <h1>Multi-Harness Orchestrator <span class="badge b-chip mono" style="font-size:10.5px;vertical-align:middle;margin-left:4px;">v1.11.0</span></h1>
           <div class="sub">软件工厂总览 · 5 列流水线看板 · 并发微视窗 · pstack 剧本内核 · 异构交叉审校编排台</div>
         </div>
       </div>
@@ -1933,6 +1933,42 @@
       }
     }
 
+    async function approvePendingMerge(pid, approvalId, btnEl = null) {
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        const res = await api(`/api/projects/${pid}/approvals/${approvalId}/approve`, 'POST', {});
+        toast(`已批准合入主干 · ${res.batch_id || approvalId} (${String(res.head || res.head_after || '').slice(0, 7)})`, 'ok');
+        await refresh(true);
+        const modalEl = document.getElementById('cfg-modal');
+        if (modalEl && modalEl.classList.contains('open') && document.getElementById('needs-you-modal-root')) {
+          openNeedsYouModal();
+        }
+      } catch (e) {
+        toast('批准合入失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
+    async function rejectPendingMerge(pid, approvalId, btnEl = null, steerInputId = '') {
+      const steerEl = steerInputId ? document.getElementById(steerInputId) : null;
+      const steering = steerEl ? (steerEl.value || '').trim() : '';
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        const res = await api(`/api/projects/${pid}/approvals/${approvalId}/reject`, 'POST', { steering });
+        toast(`已退回分支并放回待办队列 · ${res.batch_id || approvalId}${steering ? '（已沉淀到 Brain & 纠偏指令）' : ''}`, 'warn');
+        await refresh(true);
+        const modalEl = document.getElementById('cfg-modal');
+        if (modalEl && modalEl.classList.contains('open') && document.getElementById('needs-you-modal-root')) {
+          openNeedsYouModal();
+        }
+      } catch (e) {
+        toast('退回分支失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
     function openNeedsYouModal(filterPid = '') {
       const allItems = Array.isArray(latestOverview && latestOverview.needs_you_items) ? latestOverview.needs_you_items : [];
       const items = filterPid ? allItems.filter(x => x.project_id === filterPid) : allItems;
@@ -1946,9 +1982,11 @@
         ? `<div class="key-box" style="align-items:center;text-align:center;padding:26px 16px;gap:8px;">
              <div style="font-size:28px;">✅</div>
              <strong style="font-size:14px;color:#86efac;">当前零阻塞 · 全厂自动化运行健康</strong>
-             <div class="sub">没有任何熔断子批或等待人工确认的项目。出现连续失败熔断或 <code>human_blocked</code> 时，会自动汇聚到此收件箱供你一键裁定。</div>
+             <div class="sub">没有任何熔断子批、待批准合入分支或等待人工确认的项目。开启 <code>supervised</code> 先审后合入模式或出现熔断时，会自动汇聚到此收件箱供你一键裁定。</div>
            </div>`
-        : Array.from(byProj.entries()).map(([pid, grp], gIdx) => `
+        : Array.from(byProj.entries()).map(([pid, grp], gIdx) => {
+          const hasBlocked = grp.list.some(x => x.kind !== 'pending_approval');
+          return `
           <div class="key-box" style="border-color:rgba(245,158,11,.42);gap:9px;">
             <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
               <div class="row" style="gap:7px;">
@@ -1957,13 +1995,35 @@
                 <span class="badge b-warn mono">${grp.list.length} 项待裁定</span>
               </div>
               <div class="btn-group">
-                <button class="warn-soft" style="padding:3px 9px;font-size:11px;" onclick="resolveNeedsYouItem('${esc(pid)}','retry_all','',true,this,'ny-steer-${gIdx}')">↻ 全部解锁并恢复运行</button>
+                ${hasBlocked ? `<button class="warn-soft" style="padding:3px 9px;font-size:11px;" onclick="resolveNeedsYouItem('${esc(pid)}','retry_all','',true,this,'ny-steer-${gIdx}')">↻ 全部解锁并恢复运行</button>` : ''}
                 <button class="ghost" style="padding:3px 8px;font-size:11px;" onclick="closeConfigModal(); enterProjectCockpit('${esc(pid)}');">进驾驶舱 ↗</button>
               </div>
             </div>
-            <input id="ny-steer-${gIdx}" placeholder="可选：附带一条人工纠偏指示（点击下方任意操作时同步写入下一轮 Prompt）" style="background:rgba(5,10,22,.82);border:1px solid rgba(148,163,184,.24);border-radius:7px;padding:6px 9px;color:#e2e8f0;font-size:12px;" />
+            <input id="ny-steer-${gIdx}" placeholder="可选：附带一条人工纠偏/退回评审意见（退回分支时自动同步写入 Project Brain & 下一轮 Prompt）" style="background:rgba(5,10,22,.82);border:1px solid rgba(148,163,184,.24);border-radius:7px;padding:6px 9px;color:#e2e8f0;font-size:12px;" />
             <div style="display:flex;flex-direction:column;gap:7px;">
-              ${grp.list.map(it => `
+              ${grp.list.map(it => {
+                if (it.kind === 'pending_approval') {
+                  const files = Array.isArray(it.files_changed || it.changed_files) ? (it.files_changed || it.changed_files) : [];
+                  const statTxt = it.shortstat || it.diff_shortstat || '';
+                  return `
+                  <div style="padding:9px 11px;border-radius:8px;background:rgba(12,24,46,.9);border:1px solid rgba(56,189,248,.45);display:flex;flex-direction:column;gap:6px;">
+                    <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
+                      <div class="row" style="gap:6px;flex-wrap:wrap;">
+                        <span class="badge b-cyan mono" style="font-weight:700;">🛡 待批准合入</span>
+                        ${it.batch_id ? `<span class="badge b-wt mono">${esc(it.batch_id)}</span>` : ''}
+                        <strong style="font-size:12.5px;color:#f8fafc;">${esc(it.title || it.branch_name || pid)}</strong>
+                        ${it.branch_name ? `<span class="badge b-chip mono" style="font-size:10px;">🌿 ${esc(it.branch_name)}</span>` : ''}
+                      </div>
+                      <div class="btn-group">
+                        <button class="primary" style="padding:3px 9px;font-size:11px;" onclick="approvePendingMerge('${esc(pid)}','${esc(it.approval_id || '')}',this)">✓ 批准合入主干</button>
+                        <button class="danger" style="padding:3px 8px;font-size:11px;" onclick="rejectPendingMerge('${esc(pid)}','${esc(it.approval_id || '')}',this,'ny-steer-${gIdx}')">✕ 附意见退回</button>
+                      </div>
+                    </div>
+                    <div class="sub" style="color:#bae6fd;line-height:1.45;">✓ 已通过 G2 硬门禁与异构裁判：${esc(it.reason || '等待人工审核批准合入主干')}</div>
+                    ${(statTxt || files.length) ? `<div class="sub mono" style="font-size:10.5px;color:#94a3b8;">${statTxt ? esc(statTxt) : ''}${files.length ? ` · 文件: ${esc(files.slice(0, 6).join(', '))}${files.length > 6 ? ` 等 ${files.length} 个` : ''}` : ''}</div>` : ''}
+                  </div>`;
+                }
+                return `
                 <div style="padding:9px 11px;border-radius:8px;background:rgba(15,23,42,.86);border:1px solid rgba(245,158,11,.35);display:flex;flex-direction:column;gap:6px;">
                   <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
                     <div class="row" style="gap:6px;">
@@ -1978,9 +2038,11 @@
                     </div>
                   </div>
                   <div class="sub" style="color:#fca5a5;line-height:1.45;">根因：${esc(it.reason || '连续未合入已自动熔断')}</div>
-                </div>`).join('')}
+                </div>`;
+              }).join('')}
             </div>
-          </div>`).join('');
+          </div>`;
+        }).join('');
 
       openDetailModal(`
         <div id="needs-you-modal-root" style="display:flex;flex-direction:column;gap:12px;">
@@ -1988,7 +2050,7 @@
             <h3>🟠 需你介入收件箱 (Needs you · ${items.length})</h3>
             <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
           </div>
-          <div class="sub">集中展示全部需要人类工程师拍板的熔断子批与阻塞项目。所有操作均写入 <code>decisions.tsv</code> 审计轨迹并通知主控跟踪会话。</div>
+          <div class="sub">集中展示全部需要人类工程师拍板的<strong>待批准合入分支</strong>、熔断子批与阻塞项目。所有操作均写入 <code>decisions.tsv</code> 审计轨迹并通知主控跟踪会话。</div>
           ${bodyHtml}
           <div class="modal-foot">
             <button onclick="closeConfigModal()">关闭</button>
@@ -2087,6 +2149,9 @@
       const wf = Array.isArray(bp.workflow) ? bp.workflow : [];
       const gates = Array.isArray(bp.gate_commands) ? bp.gate_commands : [];
       const checks = Array.isArray(bp.checks_summary) ? bp.checks_summary : [];
+      const suggestedBatches = Array.isArray(bp.suggested_batches) ? bp.suggested_batches : [];
+      const suggestedDag = bp.suggested_dag || {};
+      const mergeMode = bp.merge_mode === 'supervised' ? 'supervised' : 'auto';
       const repoOk = Boolean(bp.repo_exists);
 
       openDetailModal(`
@@ -2138,7 +2203,7 @@
 
           <div class="bp-quad">
             <div class="bp-quad-head">
-              <span>🔀 3. 5 阶段流水线 &amp; 主控跟踪</span>
+              <span>🔀 3. 流水线、合入模式 &amp; 主控</span>
               <span class="badge b-wt" style="font-size:10px;">Worktree 隔离</span>
             </div>
             <div class="bp-flow-pills">
@@ -2148,6 +2213,13 @@
               }).join('')}
             </div>
             <div class="form-field" style="margin-top:4px;">
+              <label>合入策略 (merge_mode)</label>
+              <select id="bp-merge-mode">
+                <option value="auto" ${mergeMode === 'auto' ? 'selected' : ''}>⚡ Auto · 硬门禁 + 异构裁判通过后自动合入</option>
+                <option value="supervised" ${mergeMode === 'supervised' ? 'selected' : ''}>🛡 Supervised · 验过保留分支进入 Needs you 人工批准合入</option>
+              </select>
+            </div>
+            <div class="form-field" style="margin-top:2px;">
               <label>专属主控跟踪 Agent（原生新会话 · 无第三方通知）</label>
               <select id="bp-sup-agent">
                 <option value="antigravity" ${_nfWizardDraft.supAgent === 'antigravity' ? 'selected' : ''}>🎯 Antigravity 新会话（推荐）</option>
@@ -2158,7 +2230,11 @@
             </div>
             <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#cbd5e1;cursor:pointer;">
               <input type="checkbox" id="bp-use-pstack" checked style="width:auto;" />
-              <span>启用 pstack 纪律内核 + 裁判 No-Slop 防敷衍审查</span>
+              <span>启用 pstack 纪律内核 + Project Brain 自动记忆</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#cbd5e1;cursor:pointer;">
+              <input type="checkbox" id="bp-run-survey" checked style="width:auto;" />
+              <span>🧭 创建后立即运行 0-Token 架构摸底 (architecture.md)</span>
             </label>
           </div>
 
@@ -2179,6 +2255,34 @@
           </div>
         </div>
 
+        ${suggestedBatches.length ? `
+          <div class="key-box" style="border-color:rgba(56,189,248,.34);gap:7px;">
+            <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
+              <div class="row" style="gap:6px;">
+                <strong style="font-size:12px;color:#7dd3fc;">🧩 0-Token Work-Conserving 自动拆解子批队列 (${suggestedBatches.length} 批)</strong>
+                <span class="badge b-cyan mono" style="font-size:10px;">峰值 ${Number(suggestedDag.max_theoretical_parallelism || 1)} 路 · 关键链 ${Number(suggestedDag.critical_path_len || 1)} 步</span>
+              </div>
+              <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:#e2e8f0;cursor:pointer;">
+                <input type="checkbox" id="bp-apply-batches" checked style="width:auto;" />
+                <span>自动写入初始子批 DAG 队列</span>
+              </label>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px;max-height:130px;overflow-y:auto;">
+              ${suggestedBatches.map(sb => `
+                <div class="row-nowrap" style="font-size:11px;padding:4px 8px;border-radius:6px;background:rgba(15,23,42,.82);border:1px solid rgba(148,163,184,.16);gap:8px;">
+                  <div class="row" style="gap:6px;min-width:0;">
+                    <span class="badge b-chip mono" style="font-size:10px;">${esc(sb.id)}</span>
+                    <span class="badge ${sb.role === 'frontend' ? 'b-cyan' : 'b-ok'}" style="font-size:9.5px;">${sb.role === 'frontend' ? '前端' : '后端'}</span>
+                    <span style="color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(sb.title)}</span>
+                  </div>
+                  <div class="row mono" style="gap:5px;font-size:10px;color:#94a3b8;flex-shrink:0;">
+                    ${(sb.allowed_paths || []).slice(0, 2).map(ap => `<span>${esc(ap)}</span>`).join(' ')}
+                    ${(sb.depends_on || []).length ? `<span style="color:#fde68a;">等 ${esc(sb.depends_on.join(','))}</span>` : '<span style="color:#86efac;">首波并发</span>'}
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>` : ''}
+
         <div id="bp-launch-result" style="display:none;"></div>
         <div class="modal-foot" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <button class="ghost" onclick="openNewFactoryWizard()">← 返回修改</button>
@@ -2196,8 +2300,13 @@
       const pid = ((document.getElementById('bp-id') || {}).value || bp.project_id || '').trim().toLowerCase();
       const name = ((document.getElementById('bp-name') || {}).value || bp.name || pid).trim();
       const supAgent = ((document.getElementById('bp-sup-agent') || {}).value || 'antigravity').trim();
+      const mergeMode = ((document.getElementById('bp-merge-mode') || {}).value || bp.merge_mode || 'auto').trim();
       const usePstackEl = document.getElementById('bp-use-pstack');
       const usePstack = usePstackEl ? Boolean(usePstackEl.checked) : true;
+      const runSurveyEl = document.getElementById('bp-run-survey');
+      const runSurvey = runSurveyEl ? Boolean(runSurveyEl.checked) : true;
+      const applyBatchesEl = document.getElementById('bp-apply-batches');
+      const applyBatches = applyBatchesEl ? Boolean(applyBatchesEl.checked) : false;
       _nfWizardDraft.supAgent = supAgent;
 
       if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
@@ -2214,6 +2323,8 @@
           max_parallel_batches: Number(bp.max_parallel_batches || 1),
           pstack_discipline: usePstack,
           default_playbook: bp.playbook || 'auto',
+          merge_mode: mergeMode,
+          brain_enabled: true,
           initial_goal: bp.goal || '',
         });
         const roles = bp.roles || {};
@@ -2230,6 +2341,12 @@
             frontend_auditor: { harness: roles.frontend_auditor || 'codex', model: '', effort: '' },
           },
         });
+        if (applyBatches && Array.isArray(bp.suggested_batches) && bp.suggested_batches.length) {
+          await api(`/api/projects/${pid}/batches`, 'POST', { batches: bp.suggested_batches }).catch(() => null);
+        }
+        if (runSurvey) {
+          await api(`/api/projects/${pid}/brain/survey`, 'POST', {}).catch(() => null);
+        }
 
         selectedProjectId = pid;
         try { localStorage.setItem('mho_selected_project', pid); } catch {}
@@ -2386,7 +2503,7 @@
       } else if (list.length > 0 && list.every(p => (p.state || {}).status === 'done')) {
         document.title = `[✅ 已完成] Multi-Harness Orchestrator`;
       } else {
-        document.title = 'Multi-Harness Orchestrator v1.10.0';
+        document.title = 'Multi-Harness Orchestrator v1.11.0';
       }
     }
 
@@ -3687,10 +3804,15 @@
         : 'pstack 工程纪律内核已关闭 · 点击前往项目配置开启';
       const pstackPillHtml = `<span class="g-pill clickable ${pstackOn ? 'on-green' : ''}" onclick="openWorkspaceModal('projects','${esc(cfg.id || '')}')" title="${esc(pstackTip)}">🎭 pstack:${pstackOn ? esc(cfg.default_playbook || 'auto') : '关'}</span>`;
       const v110Parts = ['零测试拦截'];
-      if (g.review_convergence_mode !== false) v110Parts.push('P0/P1/P2收敛');
+      if (g.review_convergence_mode !== false) v110Parts.push('P2收敛');
       if (g.auto_arbitrate_on_review_deadlock !== false) v110Parts.push('R2仲裁');
       if (g.resume_from_blocked_patch !== false) v110Parts.push('补丁续修');
-      const v110PillHtml = `<span class="g-pill on-green" title="v1.10.0 实战护栏：零测试空跑阻断、P0/P1/P2 复核收敛与移动球门 R2 异构仲裁、阻塞补丁脱敏落盘与 git apply --index 自动续修">🛡 ${esc(v110Parts.join(' · '))}</span>`;
+      const v110PillHtml = `<span class="g-pill on-green" title="v1.10~v1.11 实战护栏：零测试空跑阻断、P0/P1/P2 复核收敛与移动球门 R2 异构仲裁、阻塞补丁脱敏落盘与自动续修">🛡 ${esc(v110Parts.join('·'))}</span>`;
+      const brainSum = proj.brain_summary || {};
+      const brainTotal = Number(brainSum.gotchas_count || 0) + Number(brainSum.invariants_count || 0);
+      const brainPillHtml = `<span class="g-pill clickable ${cfg.brain_enabled !== false ? 'on-purple' : ''}" onclick="openBrainModal('${esc(cfg.id || '')}')" title="Project Brain 持久记忆（踩坑 ${Number(brainSum.gotchas_count || 0)} · 铁律 ${Number(brainSum.invariants_count || 0)} · 架构摸底 ${brainSum.has_architecture ? '已生成' : '未生成'}）· 点击查看管理">🧠 Brain:${brainTotal}${brainSum.has_architecture ? '·🧭' : ''}</span>`;
+      const mergeModeVal = cfg.merge_mode === 'supervised' ? 'supervised' : 'auto';
+      const mergeModePillHtml = `<span class="g-pill clickable ${mergeModeVal === 'supervised' ? 'on-blue' : ''}" onclick="openWorkspaceModal('projects','${esc(cfg.id || '')}')" title="${mergeModeVal === 'supervised' ? '先审后合入模式：验过保留分支进入 Needs you 人工批准合入' : '自动合入模式：门禁与异构裁判通过后自动快进合入'}">🌿 ${mergeModeVal === 'supervised' ? '先审后合' : '自动合入'}</span>`;
       el.innerHTML = `
         <span class="g-pill clickable ${wtOn ? 'on-green' : ''}" onclick="openGateModal('${esc(cfg.id || '')}')" title="${wtOn ? '点击查看硬门禁明细 · Worktree 事务隔离' : '点击查看硬门禁明细'}">
           ${wtOn ? '🛡️ WT 隔离' : '🛡️ 门禁'}${esc(wtStats)}
@@ -3698,6 +3820,8 @@
         ${heteroHtml}
         ${pstackPillHtml}
         ${v110PillHtml}
+        ${brainPillHtml}
+        ${mergeModePillHtml}
         ${!isRoleMode ? `<span class="g-pill on-blue" title="主裁判异常时自动轮内热切换">⚡ 备裁: ${esc(poolText)}</span>` : ''}
         ${batchHtml}
         ${cutoffHtml}
@@ -4161,6 +4285,28 @@
                 ].map(([val, lbl]) => `<option value="${val}" ${(editing ? (editing.default_playbook || 'auto') : 'auto') === val ? 'selected' : ''}>${lbl}</option>`).join('')}
               </select>
             </div>
+            <div class="form-field">
+              <label>合入策略 (merge_mode)</label>
+              <select id="pj-merge-mode">
+                <option value="auto" ${(!editing || (editing.merge_mode || 'auto') === 'auto') ? 'selected' : ''}>⚡ auto · 门禁+异构裁判通过自动快进合入</option>
+                <option value="supervised" ${(editing && editing.merge_mode === 'supervised') ? 'selected' : ''}>🛡 supervised · 保留分支入 Needs you 人工审批合入</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>🧠 Project Brain 持久记忆（自动沉淀踩坑 &amp; Top-5 注入）</label>
+              <select id="pj-brain-enabled">
+                <option value="1" ${(!editing || editing.brain_enabled !== false) ? 'selected' : ''}>已启用（推荐 · Obsidian Markdown 记忆库）</option>
+                <option value="0" ${(editing && editing.brain_enabled === false) ? 'selected' : ''}>关闭</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label>🎭 Playwright 真机 UI 验证 Base URL（可选，留空关闭）</label>
+              <input id="pj-verify-url" class="mono" value="${esc(editing && editing.verify_profile ? (editing.verify_profile.base_url || '') : '')}" placeholder="例如 http://127.0.0.1:5173" />
+            </div>
+            <div class="form-field">
+              <label>Playwright 验证启动命令（可选，按需拉起前端 dev server）</label>
+              <input id="pj-verify-cmd" class="mono" value="${esc(editing && editing.verify_profile ? (editing.verify_profile.start_command || '') : '')}" placeholder="例如 npm run dev -- --port 5173" />
+            </div>
             <div class="form-field full">
               <label>禁改红线路径（多个用英文逗号分隔，可选）</label>
               <input id="pj-protected" value="${esc(editing ? (editing.protected_paths || []).join(', ') : '')}" placeholder="例如 docs/spec.md, data/" />
@@ -4216,8 +4362,17 @@
         worktree_link_paths: ((document.getElementById('pj-wt-links') || {}).value || '').split(',').map(x => x.trim()).filter(Boolean),
         pstack_discipline: ((document.getElementById('pj-pstack-disc') || {}).value || '1') !== '0',
         default_playbook: (document.getElementById('pj-def-playbook') || {}).value || 'auto',
+        merge_mode: (document.getElementById('pj-merge-mode') || {}).value || 'auto',
+        brain_enabled: ((document.getElementById('pj-brain-enabled') || {}).value || '1') !== '0',
         initial_goal: (document.getElementById('pj-goal') || {}).value?.trim() || '',
       };
+      const vUrl = (document.getElementById('pj-verify-url') || {}).value?.trim() || '';
+      const vCmd = (document.getElementById('pj-verify-cmd') || {}).value?.trim() || '';
+      if (vUrl) {
+        payload.verify_profile = { enabled: true, base_url: vUrl, start_command: vCmd, routes: ['/'] };
+      } else if (_wsEditPid && editingHasVerifyProfile(_wsEditPid)) {
+        payload.verify_profile = { enabled: false, base_url: '', start_command: '' };
+      }
       const validGates = _wsGateDraft
         .filter(g => String(g.command || '').trim())
         .map(g => ({
@@ -4267,6 +4422,37 @@
       }
     }
 
+    function editingHasVerifyProfile(pid) {
+      const p = ((latestOverview && latestOverview.projects) || []).find(x => x.config && x.config.id === pid);
+      return Boolean(p && p.config && p.config.verify_profile && p.config.verify_profile.enabled);
+    }
+
+    async function runProjectVerifyUi(pid, btnEl = null) {
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      const box = document.getElementById('gate-verify-ui-box');
+      if (box) box.innerHTML = '<div class="badge b-run">🎭 正在启动无头 Playwright 真机冒烟检查（零 console.error / pageerror / 5xx）…</div>';
+      try {
+        const res = await api(`/api/projects/${pid}/verify-ui`, 'POST', { force: true, keep_screenshots: false, role: 'frontend' });
+        const isSkipped = Boolean(res.skipped || res.skipped_reason);
+        const statusCls = isSkipped ? 'b-warn' : (res.passed ? 'b-ok' : 'b-err');
+        const shots = Array.isArray(res.screenshots) ? res.screenshots : [];
+        if (box) {
+          box.innerHTML = `
+            <div class="badge ${statusCls}" style="padding:7px 10px;border-radius:8px;white-space:normal;">
+              ${esc(res.summary || (res.passed ? '真机 UI 验证通过' : '真机 UI 验证未通过'))}
+              ${res.runtime ? ` (${esc(res.runtime)})` : ''}
+            </div>
+            ${shots.length ? `<div class="sub mono" style="margin-top:4px;">失败留证截图：${shots.map(s => esc(s)).join(', ')}</div>` : ''}`;
+        }
+        toast(res.summary || '真机 UI 验证完成', isSkipped ? 'warn' : (res.passed ? 'ok' : 'err'));
+      } catch (e) {
+        if (box) box.innerHTML = `<div class="badge b-err">真机 UI 验证失败：${esc(e.message)}</div>`;
+        toast('真机 UI 验证失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
     function openGateModal(pid) {
       const proj = ((latestOverview && latestOverview.projects) || []).find(p => p.config && p.config.id === pid) || getPrimaryProject();
       if (!proj) return;
@@ -4276,6 +4462,27 @@
       const blockers = m.hard_gate_blockers || [];
       const scopeViolations = details.scope_violations || [];
       const guardPorts = (details.guard_ports && details.guard_ports.length) ? details.guard_ports : ((proj.config && proj.config.guard_ports_live) || []);
+      const vUi = details.verify_e2e || null;
+      const vpCfg = (proj.config && proj.config.verify_profile) || {};
+      const verifyUiHtml = (vUi || vpCfg.enabled)
+        ? `<div class="key-box">
+             <div class="row-nowrap">
+               <span class="sub" style="font-weight:600;color:#cbd5e1;">🎭 Playwright 真机 UI 验收门禁 (${esc(vpCfg.base_url || (vUi && vUi.base_url) || '未配置 URL')})</span>
+               <button class="ghost" style="padding:2px 8px;font-size:11px;" onclick="runProjectVerifyUi('${esc(proj.config.id)}', this)">🎭 立即真机验证</button>
+             </div>
+             <div id="gate-verify-ui-box">
+               ${vUi
+                 ? `<div class="badge ${(vUi.skipped || vUi.skipped_reason) ? 'b-warn' : (vUi.passed ? 'b-ok' : 'b-err')}" style="white-space:normal;">${esc(vUi.summary || (vUi.passed ? '通过' : '失败'))}</div>`
+                 : '<div class="sub">仅对前端/全栈/visual-parity 切片按需触发；通过不存图，失败自动保留截图证据。</div>'}
+             </div>
+           </div>`
+        : `<div class="key-box">
+             <div class="row-nowrap">
+               <span class="sub" style="font-weight:600;color:#cbd5e1;">🎭 Playwright 真机 UI 验收门禁（可选 · 未启用）</span>
+               <button class="ghost" style="padding:2px 8px;font-size:11px;" onclick="openWorkspaceModal('projects','${esc(proj.config.id)}')">去配置 Base URL ↗</button>
+             </div>
+             <div id="gate-verify-ui-box" class="sub">配置 <code>verify_profile.base_url</code> 后，前端/视觉对齐切片将自动跑无头浏览器零报错冒烟检查。</div>
+           </div>`;
       const cmdHtml = cmds.length
         ? cmds.map(c => {
             const ztBlocked = Boolean(c.zero_tests);
@@ -4329,6 +4536,7 @@
           <div class="sub" style="font-weight:600;color:#cbd5e1;">防敷衍静态扫描</div>
           ${staticHtml}
         </div>
+        ${verifyUiHtml}
         <div class="modal-foot">
           <button onclick="act('/api/projects/${esc(proj.config.id)}/gate','POST',null,'0-Token 硬门禁复核完成', this).then(()=>openGateModal('${esc(proj.config.id)}'))">重新执行只读核对</button>
           <button class="primary" onclick="closeConfigModal()">完成</button>
@@ -4442,6 +4650,7 @@
           <div class="btn-group">
             ${r.worker_log ? `<button class="ghost" onclick="${canOpenHostFile() ? `window.__mhoBridge.openFileInPane('${safeWLog.replace(/\\\\/g, '/')}')` : `copyText('${safeWLog}','Worker 日志路径')`}">${canOpenHostFile() ? '打开 Worker 日志' : '复制 Worker 日志路径'}</button>` : ''}
             ${r.auditor_log ? `<button class="ghost" onclick="${canOpenHostFile() ? `window.__mhoBridge.openFileInPane('${safeALog.replace(/\\\\/g, '/')}')` : `copyText('${safeALog}','裁判日志路径')`}">${canOpenHostFile() ? '打开裁判日志' : '复制裁判日志路径'}</button>` : ''}
+            <button class="ghost" title="将本轮踩坑经验或铁律沉淀到 Project Brain（Markdown 记忆库）" onclick="openBrainModal('${esc(pid)}', 'entries', { title: 'R${r.round_id} 经验教训', body: ${JSON.stringify(String(v.correction_prompt || v.reason || '').slice(0, 260)).replace(/"/g, '&quot;')} })">🧠 沉淀到 Brain</button>
             <button class="ghost" title="将高频错误模式固化为 0-Token 硬门禁静态规则（附自愈提示）" onclick="openPromoteRuleModal('${esc(pid)}', ${JSON.stringify(String(v.correction_prompt || '').slice(0, 120)).replace(/"/g, '&quot;')})">🛡 固化 0-Token 规则</button>
           </div>
           <button class="primary" onclick="closeConfigModal()">关闭</button>
@@ -4516,46 +4725,254 @@
       }
     }
 
-    function openInterrogateModal(pid) {
+    let _brainTabCache = 'entries';
+
+    async function openBrainModal(pid, tab = 'entries', prefill = null) {
+      _brainTabCache = tab === 'architecture' ? 'architecture' : 'entries';
       openDetailModal(`
         <div class="modal-head">
-          <h3>🔬 Interrogate 异构对抗挑刺（实跑证伪模式）· ${esc(pid)}</h3>
-          <button class="ghost" onclick="closeConfigModal()">关闭</button>
+          <h3>🧠 Project Brain 项目记忆与架构摸底 · ${esc(pid)}</h3>
+          <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
         </div>
-        <div class="sub">借鉴 <code>pstack /interrogate</code>：在一次性克隆临时沙箱中并发派生异构模型对变更发起破防测试，并由宿主重新执行每条 <code>repro_command</code>——<strong>只有真实跑出非零退出码的缺陷才保留，纯嘴炮/未实跑猜测一律丢弃</strong>（主仓库 100% 零改动）。</div>
-        <div class="form-grid">
-          <div class="form-field full">
-            <label>对比基线 Commit / 分支（留空默认挑刺最近一次合入提交 <code>HEAD~1..HEAD</code>）</label>
-            <input id="interrogate-ref-input" placeholder="例如 HEAD~3 或 main（留空默认 HEAD~1）" />
+        <div class="sub">正在加载项目记忆库…</div>
+      `);
+      try {
+        const data = await api(`/api/projects/${pid}/brain`, 'GET');
+        renderBrainModalContent(pid, data, _brainTabCache, prefill);
+      } catch (e) {
+        openDetailModal(`
+          <div class="modal-head"><h3>🧠 Project Brain · ${esc(pid)}</h3><button class="ghost" onclick="closeConfigModal()">关闭</button></div>
+          <div class="badge b-err">加载 Brain 失败：${esc(e.message)}</div>
+        `);
+      }
+    }
+
+    function renderBrainModalContent(pid, data, tab = 'entries', prefill = null) {
+      const invariants = Array.isArray(data.invariants) ? data.invariants : [];
+      const gotchas = Array.isArray(data.gotchas) ? data.gotchas : [];
+      const archMd = String(data.architecture_md || '');
+      const brainDir = String(data.brain_dir || '');
+      const safeDir = esc(brainDir).replace(/\\/g, '\\\\');
+      const tabsHtml = `
+        <div class="row-nowrap" style="gap:8px;flex-wrap:wrap;">
+          <div class="seg-switch">
+            <button class="seg-btn ${tab === 'entries' ? 'active-dsh' : ''}" onclick="openBrainModal('${esc(pid)}','entries')">📝 记忆条目 (铁律 ${invariants.length} / 踩坑 ${gotchas.length})</button>
+            <button class="seg-btn ${tab === 'architecture' ? 'active-zcode' : ''}" onclick="openBrainModal('${esc(pid)}','architecture')">🧭 架构摸底 (${archMd ? '已生成' : '未生成'})</button>
           </div>
+          ${brainDir ? `<span class="badge b-chip mono copyable" style="font-size:10px;" title="Obsidian 兼容 Markdown 记忆目录（点击复制）" onclick="copyText('${safeDir}','Brain 目录')">📁 ${esc(brainDir.split(/[\\/]/).slice(-3).join('/'))}</span>` : ''}
+        </div>`;
+
+      let bodyHtml = '';
+      if (tab === 'architecture') {
+        bodyHtml = `
+          <div class="key-box" style="gap:8px;">
+            <div class="row-nowrap">
+              <span class="sub" style="font-weight:600;color:#cbd5e1;">🧭 0-Token 代码库架构摸底 (<code>architecture.md</code> · 借鉴 poteto/how)</span>
+              <button class="primary" style="padding:4px 10px;font-size:11.5px;" onclick="runBrainSurvey('${esc(pid)}', this)">🧭 一键重新摸底</button>
+            </div>
+            ${archMd
+              ? `<pre style="margin:0;padding:10px;border-radius:8px;background:#050914;border:1px solid rgba(148,163,184,.18);color:#cbd5e1;font-size:11.5px;line-height:1.5;max-height:360px;overflow:auto;white-space:pre-wrap;">${esc(archMd)}</pre>`
+              : '<div class="sub">尚未生成架构摸底地图。点击右上角「一键重新摸底」，0-Token 自动扫描目录树、模块边界、技术栈与单测入口并持久化为 Obsidian Markdown。</div>'}
+          </div>`;
+      } else {
+        const renderEntryRow = (e, isInv) => `
+          <div style="padding:8px 10px;border-radius:8px;background:rgba(15,23,42,.86);border:1px solid ${isInv ? 'rgba(16,185,129,.35)' : 'rgba(245,158,11,.35)'};display:flex;flex-direction:column;gap:4px;">
+            <div class="row-nowrap" style="gap:8px;">
+              <div class="row" style="gap:6px;flex-wrap:wrap;">
+                <span class="badge ${isInv ? 'b-ok' : 'b-warn'}" style="font-size:10px;">${isInv ? '铁律 Invariant' : '踩坑 Gotcha'}</span>
+                <strong style="font-size:12px;color:#f8fafc;">${esc(e.title)}</strong>
+                ${e.source ? `<span class="badge b-chip mono" style="font-size:9.5px;">${esc(e.source)}</span>` : ''}
+              </div>
+              <button class="danger" style="padding:1px 7px;font-size:10.5px;flex-shrink:0;" onclick="deleteBrainEntry('${esc(pid)}','${esc(e.id)}')">删除</button>
+            </div>
+            <div class="sub" style="color:#dbeafe;line-height:1.45;">${esc(e.body)}</div>
+            ${(e.paths || []).length ? `<div class="sub mono" style="font-size:10px;color:#7dd3fc;">关联路径：${esc(e.paths.join(', '))}</div>` : ''}
+          </div>`;
+        const allList = [
+          ...invariants.map(x => renderEntryRow(x, true)),
+          ...gotchas.map(x => renderEntryRow(x, false)),
+        ];
+        bodyHtml = `
+          <div class="key-box" style="gap:8px;">
+            <div class="sub" style="font-weight:600;color:#cbd5e1;">+ 手动沉淀项目铁律 / 避坑经验（按路径/关键词 0-Token Top-5 自动注入 Worker Prompt，上限 ≤1500 字符）</div>
+            <div class="form-grid">
+              <div class="form-field">
+                <label>分类</label>
+                <select id="br-cat">
+                  <option value="gotcha">踩坑经验 (gotcha · 上限 40 条)</option>
+                  <option value="invariant">架构铁律 (invariant · 上限 25 条)</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label>标题</label>
+                <input id="br-title" value="${esc(prefill && prefill.title ? prefill.title : '')}" placeholder="例如 禁止直接修改只读基准数据文件" />
+              </div>
+              <div class="form-field full">
+                <label>关联路径（英文逗号分隔，便于命中同目录子批，可选）</label>
+                <input id="br-paths" class="mono" placeholder="例如 src/engine/, tests/test_core.py" />
+              </div>
+              <div class="form-field full">
+                <label>详细说明 / 正确做法</label>
+                <textarea id="br-body" style="min-height:60px;background:#050a16;border:1px solid rgba(148,163,184,.25);border-radius:7px;padding:7px 9px;color:#f1f5f9;font-size:12px;">${esc(prefill && prefill.body ? prefill.body : '')}</textarea>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button class="primary" onclick="submitBrainEntry('${esc(pid)}', this)">💾 写入 Brain 记忆</button>
+            </div>
+          </div>
+          <div class="key-box" style="gap:7px;">
+            <div class="sub" style="font-weight:600;color:#cbd5e1;">已沉淀记忆条目 (${allList.length})</div>
+            <div style="display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;">
+              ${allList.length ? allList.join('') : '<div class="sub">暂无记忆条目。回滚轮次或退回审批分支时会自动沉淀，也可在上方手动录入。</div>'}
+            </div>
+          </div>`;
+      }
+
+      openDetailModal(`
+        <div class="modal-head">
+          <h3>🧠 Project Brain 项目记忆与架构摸底 · ${esc(pid)}</h3>
+          <button class="ghost" onclick="closeConfigModal()">关闭 (Esc)</button>
         </div>
-        <div id="interrogate-result-box" class="sub">点击下方按钮启动一次性沙箱实跑对抗挑刺（约需 1~3 分钟）。</div>
+        ${tabsHtml}
+        ${bodyHtml}
         <div class="modal-foot">
-          <button onclick="closeConfigModal()">关闭</button>
-          <button class="primary" id="btn-run-interrogate" onclick="executeInterrogate('${esc(pid)}')">🔬 启动实跑挑刺</button>
+          <button onclick="closeConfigModal()">完成</button>
         </div>
       `);
     }
 
-    async function executeInterrogate(pid) {
+    async function submitBrainEntry(pid, btnEl = null) {
+      const category = (document.getElementById('br-cat') || {}).value || 'gotcha';
+      const title = ((document.getElementById('br-title') || {}).value || '').trim();
+      const body = ((document.getElementById('br-body') || {}).value || '').trim();
+      const paths = ((document.getElementById('br-paths') || {}).value || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (!body) return toast('请填写详细说明/避坑内容', 'warn');
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        const res = await api(`/api/projects/${pid}/brain/entries`, 'POST', { category, title, body, paths });
+        toast(res.deduplicated ? '已合并相似 Brain 条目' : '已写入 Project Brain', 'ok');
+        await refresh(true);
+        openBrainModal(pid, 'entries');
+      } catch (e) {
+        toast('写入 Brain 失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
+    async function deleteBrainEntry(pid, entryId) {
+      try {
+        await api(`/api/projects/${pid}/brain/entries/${entryId}`, 'DELETE');
+        toast('已删除记忆条目', 'ok');
+        await refresh(true);
+        openBrainModal(pid, 'entries');
+      } catch (e) {
+        toast('删除失败: ' + e.message, 'err');
+      }
+    }
+
+    async function runBrainSurvey(pid, btnEl = null) {
+      if (btnEl) { btnEl.disabled = true; btnEl.classList.add('btn-loading'); }
+      try {
+        await api(`/api/projects/${pid}/brain/survey`, 'POST', {});
+        toast('0-Token 架构摸底已更新写入 architecture.md', 'ok');
+        await refresh(true);
+        openBrainModal(pid, 'architecture');
+      } catch (e) {
+        toast('架构摸底失败: ' + e.message, 'err');
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.classList.remove('btn-loading'); }
+      }
+    }
+
+    function openInterrogateModal(pid, mode = 'adversarial') {
+      const proj = ((latestOverview && latestOverview.projects) || []).find(p => p.config && p.config.id === pid);
+      const vp = (proj && proj.config && proj.config.verify_profile) || {};
+      const bInfo = (latestOverview && latestOverview.bombadil_info) || {};
+      const isBombadil = mode === 'bombadil_fuzz';
+      openDetailModal(`
+        <div class="modal-head">
+          <h3>🔬 Interrogate 对抗挑刺 · ${esc(pid)}</h3>
+          <button class="ghost" onclick="closeConfigModal()">关闭</button>
+        </div>
+        <div class="seg-switch" style="align-self:flex-start;">
+          <button class="seg-btn ${!isBombadil ? 'active-dsh' : ''}" onclick="openInterrogateModal('${esc(pid)}','adversarial')">⚔ 代码对抗实跑挑刺</button>
+          <button class="seg-btn ${isBombadil ? 'active-zcode' : ''}" onclick="openInterrogateModal('${esc(pid)}','bombadil_fuzz')">🎲 Bombadil UI Fuzzing</button>
+        </div>
+        ${!isBombadil ? `
+          <div class="sub">借鉴 <code>pstack /interrogate</code>：在一次性克隆临时沙箱中并发派生异构模型对变更发起破防测试，并由宿主重新执行每条 <code>repro_command</code>——<strong>只有真实跑出非零退出码的缺陷才保留，纯嘴炮/未实跑猜测一律丢弃</strong>（主仓库 100% 零改动）。</div>
+          <div class="form-grid">
+            <div class="form-field full">
+              <label>对比基线 Commit / 分支（留空默认挑刺最近一次合入提交 <code>HEAD~1..HEAD</code>）</label>
+              <input id="interrogate-ref-input" placeholder="例如 HEAD~3 或 main（留空默认 HEAD~1）" />
+            </div>
+          </div>
+          <div id="interrogate-result-box" class="sub">点击下方按钮启动一次性沙箱实跑对抗挑刺（约需 1~3 分钟）。</div>
+          <div class="modal-foot">
+            <button onclick="closeConfigModal()">关闭</button>
+            <button class="primary" id="btn-run-interrogate" onclick="executeInterrogate('${esc(pid)}','adversarial')">🔬 启动实跑挑刺</button>
+          </div>` : `
+          <div class="sub">借鉴 <code>antithesishq/bombadil</code>：对运行中的 Web 应用发起自主 UI 属性探索（狂点/切换/表单注入），命中异常后通过 Trace Shrinking 自动缩减出最小复现操作序列，并自动沉淀到 Project Brain。</div>
+          <div class="row" style="gap:6px;">
+            <span class="badge ${bInfo.installed ? 'b-ok' : 'b-warn'} mono">${bInfo.installed ? `✓ 本机已安装 Bombadil (${esc(bInfo.version || 'ready')})` : '⚠ 本机未检测到 bombadil CLI（按需安装，未安装时安全提示不阻塞）'}</span>
+          </div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label>目标 Web 应用 URL</label>
+              <input id="interrogate-url-input" class="mono" value="${esc(vp.base_url || 'http://127.0.0.1:5173')}" placeholder="http://127.0.0.1:5173" />
+            </div>
+            <div class="form-field">
+              <label>自主探索时长</label>
+              <select id="interrogate-dur-input">
+                <option value="30">30 秒（快速冒烟）</option>
+                <option value="45" selected>45 秒（推荐）</option>
+                <option value="90">90 秒（深度探索）</option>
+                <option value="180">180 秒（压力探索）</option>
+              </select>
+            </div>
+          </div>
+          <div id="interrogate-result-box" class="sub">点击下方按钮对目标页面启动 Bombadil 自主 UI 属性探索。</div>
+          <div class="modal-foot">
+            <button onclick="closeConfigModal()">关闭</button>
+            <button class="primary" id="btn-run-interrogate" onclick="executeInterrogate('${esc(pid)}','bombadil_fuzz')">🎲 启动 Bombadil UI Fuzzing</button>
+          </div>`}
+      `);
+    }
+
+    async function executeInterrogate(pid, mode = 'adversarial') {
       const btn = document.getElementById('btn-run-interrogate');
       const box = document.getElementById('interrogate-result-box');
-      const scope_ref = ((document.getElementById('interrogate-ref-input') || {}).value || '').trim();
-      if (btn) { btn.disabled = true; btn.textContent = '挑刺实跑验证中…'; }
-      if (box) box.innerHTML = '<div class="badge b-run">正在克隆临时沙箱并运行多引擎实跑破防与宿主复验…</div>';
+      const isBombadil = mode === 'bombadil_fuzz';
+      const body = isBombadil
+        ? {
+            mode: 'bombadil_fuzz',
+            url: ((document.getElementById('interrogate-url-input') || {}).value || '').trim(),
+            duration_seconds: Number(((document.getElementById('interrogate-dur-input') || {}).value || 45)),
+          }
+        : {
+            mode: 'adversarial',
+            scope_ref: ((document.getElementById('interrogate-ref-input') || {}).value || '').trim(),
+          };
+      if (btn) { btn.disabled = true; btn.textContent = isBombadil ? 'Bombadil 探索中…' : '挑刺实跑验证中…'; }
+      if (box) box.innerHTML = `<div class="badge b-run">${isBombadil ? '正在运行 Bombadil 自主 UI 属性探索与反例缩减…' : '正在克隆临时沙箱并运行多引擎实跑破防与宿主复验…'}</div>`;
       try {
-        const res = await api(`/api/projects/${pid}/interrogate`, 'POST', { scope_ref });
+        const res = await api(`/api/projects/${pid}/interrogate`, 'POST', body);
+        if (res.skipped || res.installed === false) {
+          box.innerHTML = `<div class="badge b-warn" style="padding:8px 12px;border-radius:8px;white-space:normal;">⚠ ${esc(res.summary || res.reason || '未执行')} ${res.install_hint && !(res.summary || '').includes(res.install_hint) ? `· ${esc(res.install_hint)}` : ''}</div>`;
+          return;
+        }
         const vf = res.verified_findings || [];
         if (!vf.length) {
-          box.innerHTML = `<div class="badge b-ok" style="padding:8px 12px;border-radius:8px;white-space:normal;">✓ 零实跑缺陷（No verified findings）· 范围 <code>${esc(res.scope)}</code> · 挑刺引擎：${esc((res.adversaries || []).join(', '))}（已自动过滤丢弃 ${res.dropped_total || 0} 条无复现证据的猜测）</div>`;
+          box.innerHTML = `<div class="badge b-ok" style="padding:8px 12px;border-radius:8px;white-space:normal;">✓ 零实跑缺陷（No verified findings）· 范围 <code>${esc(res.scope || res.url || '')}</code> · 引擎：${esc((res.adversaries || []).join(', '))}${!isBombadil ? `（已自动过滤丢弃 ${res.dropped_total || 0} 条无复现证据的猜测）` : ''}</div>`;
         } else {
           box.innerHTML = `
             <div class="key-box" style="border-color:rgba(239,68,68,0.45);gap:8px;">
-              <div style="font-weight:700;color:#fca5a5;">🚨 宿主复验确认 ${vf.length} 项真实可复现缺陷（已过滤 ${res.dropped_total || 0} 条未证实猜测）</div>
+              <div style="font-weight:700;color:#fca5a5;">🚨 确认 ${vf.length} 项真实可复现缺陷${!isBombadil ? `（已过滤 ${res.dropped_total || 0} 条未证实猜测）` : '（已自动沉淀到 Project Brain）'}</div>
               ${vf.map(f => `
                 <div class="key-box" style="background:#050914;gap:4px;">
                   <div class="row" style="justify-content:space-between;"><strong>${esc(f.title)}</strong><span class="badge b-err mono">exit=${f.exit_code} · by ${esc(f.adversary)}</span></div>
                   <div class="mono" style="font-size:11px;color:#7dd3fc;">$ ${esc(f.repro_command)}</div>
+                  ${Array.isArray(f.minimal_steps) && f.minimal_steps.length ? `<div class="sub" style="color:#fde68a;">最小复现步骤：${f.minimal_steps.map((st, idx) => `${idx + 1}. ${esc(st)}`).join(' → ')}</div>` : ''}
                   <pre style="margin:2px 0 0;font-size:11px;color:#cbd5e1;white-space:pre-wrap;max-height:120px;overflow:auto;">${esc(f.verified_output || '')}</pre>
                 </div>`).join('')}
             </div>`;
@@ -4563,7 +4980,7 @@
       } catch (e) {
         if (box) box.innerHTML = `<div class="badge b-err">挑刺执行失败：${esc(e.message)}</div>`;
       } finally {
-        if (btn) { btn.disabled = false; btn.textContent = '🔬 重新挑刺'; }
+        if (btn) { btn.disabled = false; btn.textContent = isBombadil ? '🎲 重新 Fuzzing' : '🔬 重新挑刺'; }
       }
     }
 
@@ -6808,19 +7225,23 @@
       renderProjects((latestOverview && latestOverview.projects) || [], true);
     }
 
-    function renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet) {
+    function renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet, pendingApprovals = []) {
       const laneByBid = new Map();
       for (const ln of (liveLanes || [])) {
         const base = String(ln.batch_id || '').split('#')[0];
         if (base && !laneByBid.has(base)) laneByBid.set(base, ln);
+      }
+      const approvalByBid = new Map();
+      for (const ap of (pendingApprovals || [])) {
+        if (ap && ap.batch_id) approvalByBid.set(ap.batch_id, ap);
       }
       const cols = { pending: [], building: [], proving: [], needs_you: [], merged: [] };
       for (const b of allItems) {
         const ln = laneByBid.get(b.id);
         if (b.status === 'done') {
           cols.merged.push({ b, ln });
-        } else if (b.status === 'blocked') {
-          cols.needs_you.push({ b, ln });
+        } else if (b.status === 'blocked' || b.status === 'awaiting_approval') {
+          cols.needs_you.push({ b, ln, approval: approvalByBid.get(b.id) || null });
         } else if (ln) {
           const ep = getLaneEffectivePhase(ln);
           if (ep === 'gate_out' || ep === 'auditor' || ep === 'loop') cols.proving.push({ b, ln });
@@ -6831,15 +7252,23 @@
           cols.pending.push({ b, ln: null });
         }
       }
-      const renderCard = ({ b, ln }, colKey) => {
+      const renderCard = ({ b, ln, approval }, colKey) => {
         const roleTag = b.role === 'frontend'
           ? '<span class="badge b-cyan" style="padding:0 5px;font-size:9.5px;">前端</span>'
           : '<span class="badge b-ok" style="padding:0 5px;font-size:9.5px;">后端</span>';
         const ep = ln ? getLaneEffectivePhase(ln) : '';
+        const isApproval = b.status === 'awaiting_approval' && approval;
         const cardCls = colKey === 'needs_you' ? 'is-blocked' : ((colKey === 'building' || colKey === 'proving') ? 'is-live' : (colKey === 'merged' ? 'is-done' : ''));
         const pendingDeps = (b.depends_on || []).filter(d => !doneSet.has(d));
         let footHtml = '';
-        if (colKey === 'needs_you') {
+        if (colKey === 'needs_you' && isApproval) {
+          footHtml = `
+            <div class="sub mono" style="color:#7dd3fc;font-size:10px;line-height:1.35;">🌿 ${esc(approval.branch_name || '')}</div>
+            <div class="kb-actions">
+              <button class="primary" onclick="approvePendingMerge('${esc(pid)}','${esc(approval.id)}',this)">✓ 批准合入</button>
+              <button class="danger" onclick="rejectPendingMerge('${esc(pid)}','${esc(approval.id)}',this)">✕ 退回</button>
+            </div>`;
+        } else if (colKey === 'needs_you') {
           footHtml = `
             ${b.last_error ? `<div class="sub" style="color:#fca5a5;font-size:10px;line-height:1.35;">${esc(String(b.last_error).slice(0, 88))}</div>` : ''}
             <div class="kb-actions">
@@ -6897,7 +7326,7 @@
         </div>`;
     }
 
-    function renderBatchQueuePanel(pid, batches, st, activeLanes = []) {
+    function renderBatchQueuePanel(pid, batches, st, activeLanes = [], pendingApprovals = []) {
       if (!batches || !batches.enabled) {
         return '';
       }
@@ -6907,6 +7336,11 @@
       const doneSet = new Set(allItems.filter(x => x.status === 'done').map(x => x.id));
       const liveLanes = Array.isArray(activeLanes) ? activeLanes : [];
       const blockedCnt = allItems.filter(x => x.status === 'blocked').length;
+      const approvalCnt = allItems.filter(x => x.status === 'awaiting_approval').length;
+      const approvalByBid = new Map();
+      for (const ap of (pendingApprovals || [])) {
+        if (ap && ap.batch_id) approvalByBid.set(ap.batch_id, ap);
+      }
       const runningIds = liveLanes.length > 0
         ? Array.from(new Set(liveLanes.map(ln => String(ln.batch_id || '').split('#')[0]).filter(Boolean)))
         : (st && st.status === 'running'
@@ -6966,8 +7400,12 @@
         const isExpanded = Boolean(batchRowExpanded[pid + '::' + b.id]);
 
         const isArenaArmed = b.strategy === 'arena_race' || b.strategy === 'arena_best_of' || Number(b.consecutive_failures || 0) >= 2;
+        const apItem = approvalByBid.get(b.id);
         const rightControl = b.status === 'done'
           ? `<span class="badge b-ok mono" style="padding:1px 6px;font-size:10px;">✓ ${esc(b.last_commit || '已合并')}</span>`
+          : (b.status === 'awaiting_approval' && apItem)
+            ? `<button class="n-cfg-btn" style="color:#86efac;border-color:rgba(16,185,129,.45);" onclick="event.stopPropagation(); approvePendingMerge('${esc(pid)}','${esc(apItem.id)}',this)">✓ 批准合入</button>
+               <button class="n-cfg-btn" style="color:#fda4af;" onclick="event.stopPropagation(); rejectPendingMerge('${esc(pid)}','${esc(apItem.id)}',this)">✕ 退回</button>`
           : isLive
             ? `<span class="badge b-run" style="padding:1px 7px;font-size:10.5px;"><span class="pulse-dot" style="width:6px;height:6px;"></span>${arenaLiveSet.has(b.id) ? '🏟 双引擎赛马中' : '执行中'}</span>`
             : b.status === 'blocked'
@@ -7000,6 +7438,7 @@
             <div class="batch-row-actions">
               ${pendingDeps.length && b.status !== 'done' && !isLive ? `<span class="badge b-muted mono" style="padding:0 5px;font-size:10px;" title="等待前置子批完成：${esc(pendingDeps.join(', '))}">等 ${esc(pendingDeps.join(','))}</span>` : ''}
               ${!pendingDeps.length && b.status === 'pending' && !isLive && (b.conflict_with || []).length ? `<span class="badge b-warn mono" style="padding:0 5px;font-size:10px;" title="因源码路径白名单重叠自动避让：${esc(b.conflict_reason || b.conflict_with.join(', '))}">避让 ${esc(b.conflict_with.join(','))}</span>` : ''}
+              ${b.status === 'awaiting_approval' ? `<span class="badge b-cyan" style="padding:0 5px;font-size:10px;">🛡 待批合入</span>` : ''}
               ${b.status === 'blocked' ? `<span class="badge b-err" style="padding:0 5px;font-size:10px;" title="${esc(b.last_error || '连续未合入已触发自动熔断')}">已熔断</span>` : ''}
               ${b.status !== 'done' && b.status !== 'blocked' && Number(b.consecutive_failures || 0) > 0 ? `<span class="badge b-warn mono" style="padding:0 5px;font-size:10px;" title="连续未合入次数（满 2 次自动升级为 Arena 双引擎并行赛马）">⚠ ${Number(b.consecutive_failures)}次</span>` : ''}
               ${b.status !== 'done' && b.status !== 'blocked' && isArenaArmed ? `<span class="badge b-burst" style="padding:0 6px;font-size:10px;" title="下轮将启动双引擎并行赛马 + 强制前提证伪">🏟 待赛马</span>` : ''}
@@ -7033,7 +7472,7 @@
             <div class="batch-head-left">
               <strong style="font-size:13px;">🗂 有序子批队列</strong>
               <span class="badge b-chip mono">${batches.done}/${batches.total} · ${batches.pct}%</span>
-              ${blockedCnt > 0 ? `<span class="badge b-warn clickable mono" onclick="openNeedsYouModal('${esc(pid)}')">🟠 ${blockedCnt} 项需介入</span>` : ''}
+              ${(blockedCnt + approvalCnt) > 0 ? `<span class="badge b-warn clickable mono" onclick="openNeedsYouModal('${esc(pid)}')">🟠 ${blockedCnt + approvalCnt} 项需介入${approvalCnt ? ` (含 ${approvalCnt} 待批)` : ''}</span>` : ''}
             </div>
             <div class="row" style="gap:6px;">
               <div class="seg-switch" title="在紧凑列表与 5 列流水线看板视图间切换">
@@ -7057,7 +7496,7 @@
             ${activePct ? `<div class="cl-bar-active" style="width:${activePct}%;"></div>` : ''}
           </div>
           ${viewMode === 'kanban'
-            ? renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet)
+            ? renderBatchKanbanBoard(pid, allItems, st, liveLanes, doneSet, pendingApprovals)
             : `<div class="batch-list">${rowsHtml || '<div class="sub" style="padding:10px 4px;">当前筛选下暂无子批</div>'}</div>`}
         </div>`;
     }
@@ -7473,7 +7912,8 @@
                   <button class="ghost" onclick="act('/api/projects/${cfg.id}/gate','POST',null,'0-Token 硬门禁核对完成',this)" title="运行只读 0-Token 硬门禁体检">只读核对</button>
                   <button class="ghost" onclick="act('/api/projects/${cfg.id}/dry-run','POST',{live_auditor:false},'Dry-Run 预览已生成',this)">Dry-Run</button>
                   <button class="ghost" onclick="openRoleRoutingModal('${esc(cfg.id)}')">🔀 角色/并发</button>
-                  <button class="ghost" title="在一次性克隆沙箱中运行异构对抗实跑挑刺（仅保留真实跑出非零退出的缺陷）" onclick="openInterrogateModal('${esc(cfg.id)}')">🔬 异构挑刺</button>
+                  <button class="ghost" title="查看并管理 Project Brain 持久记忆（踩坑经验/铁律/0-Token 架构摸底）" onclick="openBrainModal('${esc(cfg.id)}')">🧠 Brain${(p.brain_summary && (Number(p.brain_summary.gotchas_count || 0) + Number(p.brain_summary.invariants_count || 0)) > 0) ? ` (${Number(p.brain_summary.gotchas_count || 0) + Number(p.brain_summary.invariants_count || 0)})` : ''}</button>
+                  <button class="ghost" title="在一次性克隆沙箱中运行异构对抗实跑挑刺或 Bombadil UI Fuzzing" onclick="openInterrogateModal('${esc(cfg.id)}')">🔬 异构挑刺</button>
                   <button class="ghost" title="安全清理残留孤儿 Worktree 沙箱并释放磁盘（保护活跃泳道与未提交补丁）" onclick="runCleanupWorktrees('${esc(cfg.id)}')">🧹 清理沙箱</button>
                   <button class="ghost" title="查看原生事件流与主控 Agent 跟踪会话状态" onclick="openProjectEventsModal('${esc(cfg.id)}')">📬 事件流${p.latest_event_seq ? ` (${p.latest_event_seq})` : ''}</button>
                   <button class="ghost" onclick="openHandoffModal('${esc(cfg.id)}')">📋 交接报告</button>
@@ -7616,7 +8056,7 @@
 
             <!-- Row 3 (一行两列): 左「有序子批队列」 | 右「目标对标路线图」 -->
             <div class="plan-queue-row ${!hasBatches ? 'is-single' : ''}">
-              ${hasBatches ? renderBatchQueuePanel(cfg.id, p.batches, st, activeLanes) : ''}
+              ${hasBatches ? renderBatchQueuePanel(cfg.id, p.batches, st, activeLanes, p.pending_approvals || []) : ''}
               ${renderRoadmapRail(cfg.id, la, st, cfg.repo_path, p.batches, activeLanes, cfg.progress_file)}
             </div>
 

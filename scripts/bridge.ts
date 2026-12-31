@@ -1,7 +1,7 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { z } from 'zod';
 
-const app = new App({ name: 'Multi-Harness Orchestrator', version: '1.10.0' }, {});
+const app = new App({ name: 'Multi-Harness Orchestrator', version: '1.11.0' }, {});
 let connected = false;
 let connectPromise: Promise<void> | null = null;
 let onReadyCallback: (() => void) | null = null;

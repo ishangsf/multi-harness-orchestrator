@@ -3124,6 +3124,442 @@ class ProjectUpsertPersistenceAndHotUpgradeTests(unittest.TestCase):
             self.assertTrue(any(d["result"] == "patch_resumed" for d in decs))
             self.assertTrue(any(d["result"] == "arbitrated_merge" for d in decs))
 
+    def test_v111_project_brain_survey_verify_e2e_supervised_merge_dag_and_bombadil(self) -> None:
+        """v1.11.0: Project Brain + Codebase Survey, Playwright UI gate, Supervised Approval Merge + Auto-DAG, and Bombadil Fuzzing."""
+        from fastapi.testclient import TestClient
+        import sys
+        from unittest.mock import patch
+
+        from orchestrator.batches import save_batches
+        from orchestrator.bombadil_runner import parse_bombadil_output
+        from orchestrator.brain import (
+            append_brain_entry,
+            generate_codebase_survey,
+            load_brain_entries,
+            query_relevant_brain,
+            render_brain_prompt_section,
+        )
+        from orchestrator.models import BatchItem, VerifyProfileConfig
+        from orchestrator.verify_e2e import should_run_verify_profile
+        from orchestrator.web import create_app
+
+        # 1. Bombadil output parser (JSON trace file + text shrunk counterexample)
+        with tempfile.TemporaryDirectory() as btd:
+            trace_p = Path(btd) / "trace.json"
+            trace_p.write_text(
+                json.dumps(
+                    {
+                        "violations": [
+                            {
+                                "property": "no_unhandled_error",
+                                "error": "TypeError: Cannot read properties of undefined",
+                                "steps": [
+                                    "click #open-settings",
+                                    "type #limit-input -1",
+                                    "click #save-btn",
+                                ],
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            parsed_j = parse_bombadil_output("", trace_path=trace_p)
+            self.assertEqual(parsed_j["violations_count"], 1)
+            self.assertEqual(parsed_j["violations"][0]["property"], "no_unhandled_error")
+            self.assertEqual(len(parsed_j["violations"][0]["minimal_steps"]), 3)
+
+        text_out = (
+            "Property layout_no_overflow violated\n"
+            "Minimal counterexample:\n"
+            "1. Click button 'Export'\n"
+            "2. Press Escape\n"
+        )
+        parsed_t = parse_bombadil_output(text_out)
+        self.assertEqual(parsed_t["violations_count"], 1)
+        self.assertIn("Click button 'Export'", parsed_t["violations"][0]["minimal_steps"])
+
+        # 2. Playwright should_run_verify_profile scoping
+        vp_on = VerifyProfileConfig(enabled=True, base_url="http://127.0.0.1:5173", routes=["/"])
+        vp_off = VerifyProfileConfig(enabled=False, base_url="http://127.0.0.1:5173")
+        self.assertFalse(should_run_verify_profile(vp_off, role="frontend", playbook="visual-parity"))
+        self.assertFalse(should_run_verify_profile(vp_on, role="backend", playbook="feature"))
+        self.assertTrue(should_run_verify_profile(vp_on, role="frontend", playbook="feature"))
+        self.assertTrue(should_run_verify_profile(vp_on, role="backend", playbook="visual-parity"))
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = base / "repo"
+            (repo / "src" / "backend").mkdir(parents=True)
+            (repo / "src" / "frontend").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "package.json").write_text(
+                json.dumps({"name": "demo-app", "scripts": {"build": "echo ok", "test": "echo ok"}}),
+                encoding="utf-8",
+            )
+            (repo / "src" / "backend" / "api.py").write_text("def health():\n    return {'ok': True}\n", encoding="utf-8")
+            (repo / "src" / "frontend" / "App.tsx").write_text("export const App = () => 'ok';\n", encoding="utf-8")
+            (repo / "tests" / "test_api.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+            (repo / "PROGRESS.md").write_text("# Progress\n- [ ] B-01 backend api\n- [ ] B-02 frontend ui\n", encoding="utf-8")
+            self._init_git_repo(repo)
+
+            # 3. Project Brain dedup, Top-5 path scoring, 1500-char prompt budget & Codebase Survey
+            pdir = base / "state" / "demo111"
+            e1 = append_brain_entry(
+                pdir,
+                category="invariant",
+                title="后端 API 必须保留向后兼容字段",
+                body="禁止删除 /api/health 返回的 ok 字段，否则外部探针会失败。",
+                paths=["src/backend/api.py"],
+                source="human",
+            )
+            self.assertEqual(e1.hits, 1)
+            e1_dup = append_brain_entry(
+                pdir,
+                category="invariant",
+                title="后端 API 必须保留向后兼容字段",
+                body="禁止删除 /api/health 返回的 ok 字段，否则外部探针会失败。",
+                paths=["src/backend/api.py"],
+                source="human",
+            )
+            self.assertEqual(e1_dup.hits, 2)
+            append_brain_entry(
+                pdir,
+                category="gotcha",
+                title="前端主题变量不可硬编码",
+                body="src/frontend/App.tsx 必须复用 CSS 变量，避免暗色主题闪烁。",
+                paths=["src/frontend/App.tsx"],
+                source="auto",
+            )
+            all_entries = load_brain_entries(pdir)
+            self.assertEqual(len(all_entries), 2)
+            ranked = query_relevant_brain(pdir, allowed_paths=["src/backend/**"], slice_hint="backend api health", max_entries=5)
+            self.assertEqual(ranked[0].id, e1.id)
+            section = render_brain_prompt_section(pdir, allowed_paths=["src/backend/**"], slice_hint="backend api", max_chars=1500)
+            self.assertIn("Project Brain", section)
+            self.assertLessEqual(len(section), 1550)
+
+            survey = generate_codebase_survey(repo, pdir)
+            self.assertTrue(Path(survey["architecture_path"]).is_file())
+            self.assertIn("architecture.md", survey["architecture_path"])
+            self.assertIn("src/backend", survey["markdown"])
+
+            # 4. Full Engine + FastAPI TestClient end-to-end: Supervised Merge, Auto-DAG Blueprint, Playwright G2 block, Bombadil
+            cfg_file = base / "config.yaml"
+            cfg_file.write_text(
+                f"""server:
+  host: "127.0.0.1"
+  port: 8787
+guardrails:
+  min_free_disk_gb: 0.1
+  worktree_isolation: true
+  review_convergence_mode: true
+harnesses:
+  dsh:
+    model: "deepseek-chat"
+  agy:
+    model: "gemini-4-neon-high"
+  codex:
+    model: "gpt-6.3-astra"
+projects:
+  demo111:
+    name: "Demo v1.11"
+    repo_path: "{str(repo).replace(chr(92), '/')}"
+    progress_file: "PROGRESS.md"
+    merge_mode: "supervised"
+    brain_enabled: true
+    verify_profile:
+      enabled: true
+      base_url: "http://127.0.0.1:5173"
+      routes: ["/"]
+    routing:
+      mode: "role_heterogeneous"
+      strict_heterogeneous: true
+      primary_worker: "dsh"
+      escalation_worker: "codex"
+      auditor_pool: ["agy", "codex", "dsh"]
+      roles:
+        backend_worker:
+          harness: "dsh"
+        frontend_worker:
+          harness: "agy"
+        fallback_worker:
+          harness: "codex"
+        backend_auditor:
+          harness: "agy"
+        frontend_auditor:
+          harness: "codex"
+    gate_commands:
+      - name: "py_unit"
+        command: ["{sys.executable.replace(chr(92), '/')}", "-m", "unittest", "discover", "-s", "tests"]
+        cwd: "."
+        timeout_seconds: 60
+        required: true
+""",
+                encoding="utf-8",
+            )
+            app = create_app(str(cfg_file))
+            eng = app.state.engine
+            eng._installed_map = lambda: {"dsh": True, "agy": True, "codex": True, "zcode": False}  # type: ignore[method-assign]
+            client = TestClient(app)
+
+            # 4a. Brain REST API + Survey REST API
+            r_survey = client.post("/api/projects/demo111/brain/survey")
+            self.assertEqual(r_survey.status_code, 200)
+            self.assertTrue(Path(r_survey.json()["architecture_path"]).is_file())
+
+            r_add = client.post(
+                "/api/projects/demo111/brain/entries",
+                json={
+                    "category": "invariant",
+                    "title": "API 契约不可破坏",
+                    "body": "所有 backend api 改动必须保留 health() 返回字典结构。",
+                    "paths": ["src/backend/api.py"],
+                },
+            )
+            self.assertEqual(r_add.status_code, 200)
+            added_id = r_add.json()["entry"]["id"]
+
+            r_get_brain = client.get("/api/projects/demo111/brain")
+            self.assertEqual(r_get_brain.status_code, 200)
+            self.assertTrue(any(x["id"] == added_id for x in r_get_brain.json()["invariants"]))
+
+            # 4b. One-Sentence Auto-DAG Blueprint with "人工审批" -> merge_mode=supervised + suggested_batches
+            r_bp = client.post(
+                "/api/factory/blueprint",
+                json={
+                    "prompt": "修复全栈后端接口与前端界面交互，需要人工审批后合入，3路并发",
+                    "repo_path": str(repo),
+                    "decompose_batches": True,
+                },
+            )
+            self.assertEqual(r_bp.status_code, 200)
+            bp_data = r_bp.json()
+            self.assertEqual(bp_data["merge_mode"], "supervised")
+            self.assertEqual(bp_data["max_parallel_batches"], 3)
+            self.assertGreaterEqual(len(bp_data.get("suggested_batches") or []), 2)
+            self.assertIn("max_theoretical_parallelism", bp_data.get("suggested_dag") or {})
+
+            # 4c. Playwright UI Verification Gate blocks frontend G2 when console_errors found
+            with patch(
+                "orchestrator.engine.run_playwright_verify_probe",
+                return_value={
+                    "enabled": True,
+                    "ran": True,
+                    "passed": False,
+                    "skipped": False,
+                    "summary": "Playwright 真机验证失败：1 console.error",
+                    "console_errors": ["Uncaught ReferenceError: boom"],
+                    "page_errors": [],
+                    "failed_requests": [],
+                    "screenshots": [],
+                },
+            ):
+                gate_fe_fail = eng._run_gate(
+                    eng.cfg.projects["demo111"],
+                    run_scripts=True,
+                    role="frontend",
+                    run_verify_ui=True,
+                )
+                self.assertFalse(gate_fe_fail["hard_gates_passed"])
+                self.assertTrue(any("Playwright" in b for b in gate_fe_fail["hard_gate_blockers"]))
+                self.assertFalse(gate_fe_fail["summary"]["verify_e2e_passed"])
+                # Backend slice skips Playwright gate cleanly!
+                gate_be_ok = eng._run_gate(
+                    eng.cfg.projects["demo111"],
+                    run_scripts=True,
+                    role="backend",
+                    run_verify_ui=True,
+                )
+                self.assertTrue(gate_be_ok["hard_gates_passed"])
+
+            # 4d. End-to-End Supervised Approval Merge (Approve & Reject) + Brain prompt injection
+            save_batches(
+                eng.cfg.projects["demo111"],
+                eng.store.project_dir("demo111"),
+                [
+                    BatchItem(
+                        id="B-01",
+                        title="Backend API enhancement",
+                        role="backend",
+                        goal="Enhance src/backend/api.py",
+                        allowed_paths=["src/backend/**", "PROGRESS.md"],
+                        merge_mode="inherit",
+                    ),
+                    BatchItem(
+                        id="B-02",
+                        title="Frontend theme tweak",
+                        role="frontend",
+                        goal="Tweak src/frontend/App.tsx",
+                        allowed_paths=["src/frontend/**", "PROGRESS.md"],
+                        merge_mode="supervised",
+                    ),
+                ],
+            )
+            seen_prompts: list[str] = []
+
+            def fake_worker(**kwargs: Any) -> RunOutcome:
+                wt_repo = Path(kwargs["repo_path"])
+                seen_prompts.append(str(kwargs["prompt_text"]))
+                if len(seen_prompts) == 1:
+                    (wt_repo / "src" / "backend" / "api.py").write_text(
+                        "def health():\n    return {'ok': True, 'v': 2}\n",
+                        encoding="utf-8",
+                    )
+                    subprocess.run(["git", "-C", str(wt_repo), "add", "src/backend/api.py"], check=True, capture_output=True)
+                else:
+                    (wt_repo / "src" / "frontend" / "App.tsx").write_text(
+                        "export const App = () => 'v2';\n",
+                        encoding="utf-8",
+                    )
+                    subprocess.run(["git", "-C", str(wt_repo), "add", "src/frontend/App.tsx"], check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(wt_repo), "commit", "-m", f"feat: step {len(seen_prompts)}"], check=True, capture_output=True)
+                return RunOutcome(
+                    harness=kwargs["harness"],
+                    exit_code=0,
+                    timed_out=False,
+                    cancelled=False,
+                    quota_hit=False,
+                    log_path=str(kwargs["log_path"]),
+                    output_text="ok",
+                )
+
+            def fake_auditor(**kwargs: Any) -> RunOutcome:
+                return RunOutcome(
+                    harness=kwargs["harness"],
+                    exit_code=0,
+                    timed_out=False,
+                    cancelled=False,
+                    quota_hit=False,
+                    log_path=str(kwargs["log_path"]),
+                    output_text="{}",
+                    structured_json={
+                        "verdict": "continue",
+                        "progress_pct": 50,
+                        "progress_range": "45%-55%",
+                        "drift_detected": False,
+                        "next_slice": "next",
+                        "correction_prompt": "",
+                        "reason": "代码清晰且硬门禁通过",
+                        "blocking_reason": "",
+                        "slice_difficulty": "routine",
+                        "recommended_worker": "auto",
+                        "findings": [{"level": "pass", "severity": "info", "title": "验收通过", "detail": "一切正常"}],
+                        "parked_followups": [],
+                    },
+                )
+
+            eng.harnesses.run_worker = fake_worker  # type: ignore[method-assign]
+            eng.harnesses.run_auditor = fake_auditor  # type: ignore[method-assign]
+
+            # Round 1 (B-01 backend): Brain injected, worktree branch held in awaiting_approval, main untouched!
+            r1 = eng.run_single_round("demo111", batch_id="B-01")
+            self.assertIn("Project Brain", seen_prompts[0])
+            self.assertIn("API 契约不可破坏", seen_prompts[0])
+            self.assertFalse(r1.worktree_merged)
+            self.assertNotIn("'v': 2", (repo / "src" / "backend" / "api.py").read_text(encoding="utf-8"))
+
+            ov1 = client.get("/api/overview").json()
+            ny_items = [x for x in ov1["needs_you_items"] if x["project_id"] == "demo111" and x["kind"] == "pending_approval"]
+            self.assertEqual(len(ny_items), 1)
+            ap1_id = ny_items[0]["approval_id"]
+            ap1_branch = ny_items[0]["branch_name"]
+            self.assertEqual(ny_items[0]["batch_id"], "B-01")
+
+            # Approve via REST -> merges into main, deletes temp branch, marks B-01 done!
+            r_app = client.post(f"/api/projects/demo111/approvals/{ap1_id}/approve")
+            self.assertEqual(r_app.status_code, 200)
+            self.assertTrue(r_app.json()["approved"])
+            self.assertIn("'v': 2", (repo / "src" / "backend" / "api.py").read_text(encoding="utf-8"))
+            branches_after = subprocess.run(
+                ["git", "-C", str(repo), "branch", "--list", ap1_branch],
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            self.assertEqual(branches_after, "")
+
+            # Round 2 (B-02 frontend with passing Playwright probe) -> held, then REJECTED with steering -> Brain gotcha recorded!
+            with patch(
+                "orchestrator.engine.run_playwright_verify_probe",
+                return_value={"enabled": True, "ran": True, "passed": True, "skipped": False, "summary": "ok"},
+            ):
+                r2 = eng.run_single_round("demo111", batch_id="B-02")
+            self.assertFalse(r2.worktree_merged)
+            ov2 = client.get("/api/overview").json()
+            ny2 = [x for x in ov2["needs_you_items"] if x["project_id"] == "demo111" and x["kind"] == "pending_approval"]
+            self.assertEqual(len(ny2), 1)
+            ap2_id = ny2[0]["approval_id"]
+
+            r_rej = client.post(
+                f"/api/projects/demo111/approvals/{ap2_id}/reject",
+                json={"steering": "不要改动默认暗色主题背景变量"},
+            )
+            self.assertEqual(r_rej.status_code, 200)
+            self.assertTrue(r_rej.json()["rejected"])
+            # Main untouched & human steering captured in Brain gotchas!
+            self.assertIn("'ok'", (repo / "src" / "frontend" / "App.tsx").read_text(encoding="utf-8"))
+            brain_after_rej = client.get("/api/projects/demo111/brain").json()
+            self.assertTrue(any("暗色主题背景变量" in g["body"] for g in brain_after_rej["gotchas"]))
+
+            # 4e. Bombadil Interrogate mode (uninstalled graceful skip + mocked violation -> Brain gotcha)
+            with patch(
+                "orchestrator.engine.run_bombadil_ui_fuzz",
+                return_value={
+                    "mode": "bombadil_fuzz",
+                    "skipped": True,
+                    "installed": False,
+                    "reason": "未检测到 bombadil CLI",
+                    "install_hint": "Install from https://github.com/antithesishq/bombadil",
+                    "verified_findings": [],
+                    "dropped_total": 0,
+                },
+            ):
+                r_b_skip = client.post(
+                    "/api/projects/demo111/interrogate",
+                    json={"mode": "bombadil_fuzz", "url": "http://127.0.0.1:5173", "duration_seconds": 30},
+                )
+                self.assertEqual(r_b_skip.status_code, 200)
+                self.assertTrue(r_b_skip.json()["skipped"])
+
+            with patch(
+                "orchestrator.engine.run_bombadil_ui_fuzz",
+                return_value={
+                    "mode": "bombadil_fuzz",
+                    "skipped": False,
+                    "installed": True,
+                    "url": "http://127.0.0.1:5173",
+                    "scope": "bombadil:http://127.0.0.1:5173",
+                    "adversaries": ["bombadil"],
+                    "verified_findings": [
+                        {
+                            "adversary": "bombadil",
+                            "title": "Bombadil violation: rapid_click_crash",
+                            "repro_command": "bombadil test http://127.0.0.1:5173",
+                            "exit_code": 1,
+                            "minimal_steps": ["click #submit", "click #submit"],
+                            "verified_output": "double submit crash",
+                        }
+                    ],
+                    "dropped_total": 0,
+                },
+            ):
+                r_b_hit = client.post(
+                    "/api/projects/demo111/interrogate",
+                    json={"mode": "bombadil_fuzz", "url": "http://127.0.0.1:5173", "duration_seconds": 30},
+                )
+                self.assertEqual(r_b_hit.status_code, 200)
+                self.assertEqual(len(r_b_hit.json()["verified_findings"]), 1)
+                brain_after_b = client.get("/api/projects/demo111/brain").json()
+                self.assertTrue(any("rapid_click_crash" in g["title"] for g in brain_after_b["gotchas"]))
+
+            # Delete Brain entry via REST
+            r_del = client.delete(f"/api/projects/demo111/brain/entries/{added_id}")
+            self.assertEqual(r_del.status_code, 200)
+            self.assertTrue(r_del.json()["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()
